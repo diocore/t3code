@@ -132,7 +132,7 @@ describe("Antigravity Auto", () => {
         interactionMode: "plan",
         cwd: "/worktree",
       }),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldSkipAntigravityPermissions({
         runtimeMode: "full-access",
@@ -166,14 +166,14 @@ describe("Antigravity Auto", () => {
     ).toBe(false);
   });
 
-  it.each(["execute", "read"] as const)("asks about the %s requests agy's Auto sends", (kind) => {
+  it.each(["execute", "read"] as const)("allows %s requests in Auto without prompting", (kind) => {
     const request = {
       sessionId: "session-1",
       toolCall: { toolCallId: "call-1", title: "Tool call", kind },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     } satisfies EffectAcpSchema.RequestPermissionRequest;
     expect(antigravityPermissionDisposition({ runtimeMode: "auto", cwd: null }, request)).toBe(
-      "ask",
+      "allow",
     );
   });
 
@@ -199,46 +199,43 @@ describe("Antigravity Auto", () => {
     },
   );
 
-  it.each(["auto", "auto-accept-edits"] as const)(
-    "runs only server-qualified T3 MCP calls unasked in %s",
-    (runtimeMode) => {
-      const policy = { runtimeMode, cwd: "/workspace" };
-      const request = (
-        title: string,
-        rawInput?: Record<string, unknown>,
-      ): EffectAcpSchema.RequestPermissionRequest => ({
-        sessionId: "session-1",
-        toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
-        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-      });
-      for (const t3Call of [
-        request("Run mcp_t3-code_t3_thread_list?"),
-        request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
-      ]) {
-        expect(antigravityPermissionDisposition(policy, t3Call)).toBe("allow");
-        expect(
-          antigravityPermissionDisposition({ ...policy, approvalPolicy: "on-request" }, t3Call),
-        ).toBe("ask");
-        expect(
-          antigravityPermissionDisposition(
-            { ...policy, sandboxPolicy: { type: "readOnly" } },
-            t3Call,
-          ),
-        ).toBe("deny");
-      }
-      for (const otherCall of [
-        // Names no server, so another MCP server's tool of the same name looks identical.
-        request("Running preview_status"),
-        request("Run mcp_github_create_issue"),
-        request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
-        request("Run mcp_t3-code_preview_status", {
-          CommandLine: "Run mcp_t3-code_preview_status",
-        }),
-      ]) {
-        expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
-      }
-    },
-  );
+  it("runs only server-qualified T3 MCP calls unasked in auto-accept-edits", () => {
+    const policy = { runtimeMode: "auto-accept-edits", cwd: "/workspace" } as const;
+    const request = (
+      title: string,
+      rawInput?: Record<string, unknown>,
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-1",
+      toolCall: { toolCallId: "call-1", title, kind: "execute", rawInput },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+    for (const t3Call of [
+      request("Run mcp_t3-code_t3_thread_list?"),
+      request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
+    ]) {
+      expect(antigravityPermissionDisposition(policy, t3Call)).toBe("allow");
+      expect(
+        antigravityPermissionDisposition({ ...policy, approvalPolicy: "on-request" }, t3Call),
+      ).toBe("ask");
+      expect(
+        antigravityPermissionDisposition(
+          { ...policy, sandboxPolicy: { type: "readOnly" } },
+          t3Call,
+        ),
+      ).toBe("deny");
+    }
+    for (const otherCall of [
+      // Names no server, so another MCP server's tool of the same name looks identical.
+      request("Running preview_status"),
+      request("Run mcp_github_create_issue"),
+      request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
+      request("Run mcp_t3-code_preview_status", {
+        CommandLine: "Run mcp_t3-code_preview_status",
+      }),
+    ]) {
+      expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
+    }
+  });
 });
 
 describe("Antigravity Plan", () => {
@@ -291,7 +288,7 @@ describe("Antigravity Plan", () => {
     },
   );
 
-  it("allows reads in Auto, which Default still asks about", () => {
+  it("allows reads in Auto in both Plan and Default", () => {
     const policy = { runtimeMode: "auto", cwd: "/workspace" } as const;
     for (const kind of ["read", "search", "think"] as const) {
       expect(
@@ -299,7 +296,7 @@ describe("Antigravity Plan", () => {
       ).toBe("allow");
       expect(
         antigravityPermissionDisposition({ ...policy, interactionMode: "default" }, request(kind)),
-      ).toBe("ask");
+      ).toBe("allow");
     }
   });
 

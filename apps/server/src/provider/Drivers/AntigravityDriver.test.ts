@@ -431,7 +431,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         ]);
 
         // Full access passes `--dangerously-skip-permissions` so native subagents do not hang on
-        // unattended tool approvals; policy overrides, Plan mode, and narrower modes stay in ask mode.
+        // unattended tool approvals; policy overrides and narrower modes stay in ask mode.
         h.controls.selected = yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" });
         for (const [caseName, cliPolicy, expectsSkipFlag, expectedModes] of [
           [
@@ -451,7 +451,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               interactionMode: "plan",
               cwd: workspace,
             }),
-            false,
+            true,
             ["default", "plan"],
           ],
           [
