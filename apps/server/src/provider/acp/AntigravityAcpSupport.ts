@@ -176,7 +176,6 @@ export function shouldSkipAntigravityPermissions(
 ): boolean {
   return (
     policy.runtimeMode === "full-access" &&
-    policy.interactionMode !== "plan" &&
     policy.approvalPolicy === undefined &&
     policy.sandboxPolicy === undefined &&
     (policy.maxRuntimeMode === undefined ||
@@ -233,16 +232,15 @@ export function antigravityPermissionDisposition(
     }
     return disposition;
   }
-  // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
+  // T3 authorizes its own MCP server, so Auto-accept edits runs it unasked, as Claude does.
   if (
-    (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&
+    policy.runtimeMode === "auto-accept-edits" &&
     (policy.approvalPolicy === undefined || policy.approvalPolicy === "never") &&
     isAntigravityT3McpRequest(request)
   ) {
     return "allow";
   }
-  // agy's Auto has already reviewed what it sends; the user decides unless the sandbox forbids it.
-  return policy.runtimeMode === "auto" ? "ask" : disposition;
+  return disposition;
 }
 
 /** The runtime mode an Antigravity session mode grants; the inverse of `antigravityPermissionMode`. */

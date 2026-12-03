@@ -2885,7 +2885,7 @@ describe("AntigravityAdapterV2 plan mode", () => {
   );
 
   it.effect(
-    "refuses edits in Plan even with full access, restarts via session/resume on policy flips, and allows them in Default",
+    "keeps full-access runtime across Plan/Default switches and restarts via session/resume when skip-permissions eligibility changes",
     () =>
       Effect.gen(function* () {
         const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -2899,7 +2899,7 @@ describe("AntigravityAdapterV2 plan mode", () => {
         type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
         let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
         const prompting = yield* Queue.unbounded<Deferred.Deferred<void>>();
-        const launchedPolicies: Array<"plan" | "default" | undefined> = [];
+        const launchedPolicies: Array<string> = [];
         const requestLogs: Array<string> = [];
         const instanceId = ProviderInstanceId.make("antigravity-plan-permission-test");
         const adapter = yield* makeAntigravityAdapterV2({
@@ -2908,7 +2908,9 @@ describe("AntigravityAdapterV2 plan mode", () => {
           makeRuntime: (input) => {
             const launchNumber = launchedPolicies.length + 1;
             const requestLogPath = path.join(logsDir, `requests-${launchNumber}.ndjson`);
-            launchedPolicies.push(input.runtimePolicy?.interactionMode);
+            launchedPolicies.push(
+              `${input.runtimePolicy?.runtimeMode}:${input.runtimePolicy?.interactionMode}`,
+            );
             requestLogs.push(requestLogPath);
             return makeAntigravityAcpRuntime({
               ...input,
@@ -2948,9 +2950,12 @@ describe("AntigravityAdapterV2 plan mode", () => {
         });
         const threadId = ThreadId.make("thread-antigravity-plan-permission");
         const modelSelection = { instanceId, model: "gemini-test-low" } as const;
-        const policy = (interactionMode: "plan" | "default") =>
+        const policy = (
+          runtimeMode: "full-access" | "auto-accept-edits",
+          interactionMode: "plan" | "default",
+        ) =>
           ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-            runtimeMode: "full-access",
+            runtimeMode,
             interactionMode,
             cwd: process.cwd(),
           });
@@ -2958,7 +2963,7 @@ describe("AntigravityAdapterV2 plan mode", () => {
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-antigravity-plan-permission"),
           modelSelection,
-          runtimePolicy: policy("plan"),
+          runtimePolicy: policy("full-access", "plan"),
         });
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         yield* session.events.pipe(
@@ -2968,7 +2973,7 @@ describe("AntigravityAdapterV2 plan mode", () => {
         const providerThread = yield* session.ensureThread({
           threadId,
           modelSelection,
-          runtimePolicy: policy("plan"),
+          runtimePolicy: policy("full-access", "plan"),
         });
         const readMethods = (logPath: string) =>
           fileSystem.readFileString(logPath).pipe(
@@ -2980,15 +2985,18 @@ describe("AntigravityAdapterV2 plan mode", () => {
                 .map((line) => (JSON.parse(line) as { method?: string }).method),
             ),
           );
-        // Frames as agy 1.5.16 sends write_to_file in its own Plan mode once told to proceed.
-        const answerEdit = (interactionMode: "plan" | "default", ordinal: number) =>
+        const answerEdit = (
+          runtimeMode: "full-access" | "auto-accept-edits",
+          interactionMode: "plan" | "default",
+          ordinal: number,
+        ) =>
           Effect.gen(function* () {
             yield* session.startTurn(
               makeTurnInput({
                 threadId,
                 providerThread,
                 instanceId,
-                runtimePolicy: policy(interactionMode),
+                runtimePolicy: policy(runtimeMode, interactionMode),
                 modelSelection,
                 ordinal,
                 now: yield* DateTime.now,
@@ -3022,28 +3030,32 @@ describe("AntigravityAdapterV2 plan mode", () => {
             return response;
           });
 
-        assert.deepEqual(yield* answerEdit("plan", 1), {
+        assert.deepEqual(yield* answerEdit("full-access", "plan", 1), {
           outcome: { outcome: "selected", optionId: "deny" },
         });
-        assert.deepEqual(launchedPolicies, ["plan"]);
+        assert.deepEqual(launchedPolicies, ["full-access:plan"]);
 
-        assert.deepEqual(yield* answerEdit("default", 2), {
+        assert.deepEqual(yield* answerEdit("full-access", "default", 2), {
           outcome: { outcome: "selected", optionId: "allow" },
         });
-        assert.deepEqual(launchedPolicies, ["plan", "default"]);
+        assert.deepEqual(launchedPolicies, ["full-access:plan"]);
+
+        assert.deepEqual(yield* answerEdit("auto-accept-edits", "default", 3), {
+          outcome: { outcome: "selected", optionId: "allow" },
+        });
+        assert.deepEqual(launchedPolicies, ["full-access:plan", "auto-accept-edits:default"]);
         const launch2Methods = yield* readMethods(requestLogs[1]!);
         assert.include(launch2Methods, "session/resume");
         assert.notInclude(launch2Methods, "session/load");
 
-        assert.deepEqual(yield* answerEdit("default", 3), {
-          outcome: { outcome: "selected", optionId: "allow" },
-        });
-        assert.deepEqual(launchedPolicies, ["plan", "default"]);
-
-        assert.deepEqual(yield* answerEdit("plan", 4), {
+        assert.deepEqual(yield* answerEdit("full-access", "plan", 4), {
           outcome: { outcome: "selected", optionId: "deny" },
         });
-        assert.deepEqual(launchedPolicies, ["plan", "default", "plan"]);
+        assert.deepEqual(launchedPolicies, [
+          "full-access:plan",
+          "auto-accept-edits:default",
+          "full-access:plan",
+        ]);
         const launch3Methods = yield* readMethods(requestLogs[2]!);
         assert.include(launch3Methods, "session/resume");
         assert.notInclude(launch3Methods, "session/load");
