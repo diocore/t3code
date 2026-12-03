@@ -65,6 +65,11 @@ async function openThread(provider: keyof typeof THREADS) {
     installFakeEnvironment([thread], {
       acceptCommands: true,
       providers: [CLAUDE_PROVIDER, CODEX_PROVIDER, CURSOR_PROVIDER],
+      settings: {
+        providerInstances: {
+          cursor: { driver: "cursor", enabled: true },
+        },
+      },
     }),
   );
   __setClientSettingsForTests({

@@ -90,7 +90,24 @@ describe("V2 preview upgrade", () => {
         [108, "AgentFeedback"],
         [109, "IssueTrackerAccounts"],
         [110, "Workflows"],
-        [111, "ThreadContextSummaries"],
+        [111, "SupersededRunAttemptIndex"],
+        [112, "LayoutCommandApprovals"],
+        [113, "WorkflowSkippedRuns"],
+        [114, "WorkflowRunIndexes"],
+        [115, "WorkflowRunTags"],
+        [116, "ForkHistoryMembership"],
+        [117, "WorkflowMailSender"],
+        [118, "WorkflowPools"],
+        [119, "WorkflowRunSubject"],
+        [120, "PeerLinkReachabilityErrors"],
+        [121, "AgentFeedbackErrorCode"],
+        [122, "WorkflowOpenedRunReceipts"],
+        [123, "WorkflowRunTagIndex"],
+        [124, "PullRequestThreadIndex"],
+        [125, "WorkflowRunReferenceLookup"],
+        [126, "ScheduledTaskPendingOutcome"],
+        [127, "ScheduledRunPromptIndex"],
+        [128, "ThreadContextSummaries"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -224,7 +241,24 @@ describe("V2 preview upgrade", () => {
         [108, "AgentFeedback"],
         [109, "IssueTrackerAccounts"],
         [110, "Workflows"],
-        [111, "ThreadContextSummaries"],
+        [111, "SupersededRunAttemptIndex"],
+        [112, "LayoutCommandApprovals"],
+        [113, "WorkflowSkippedRuns"],
+        [114, "WorkflowRunIndexes"],
+        [115, "WorkflowRunTags"],
+        [116, "ForkHistoryMembership"],
+        [117, "WorkflowMailSender"],
+        [118, "WorkflowPools"],
+        [119, "WorkflowRunSubject"],
+        [120, "PeerLinkReachabilityErrors"],
+        [121, "AgentFeedbackErrorCode"],
+        [122, "WorkflowOpenedRunReceipts"],
+        [123, "WorkflowRunTagIndex"],
+        [124, "PullRequestThreadIndex"],
+        [125, "WorkflowRunReferenceLookup"],
+        [126, "ScheduledTaskPendingOutcome"],
+        [127, "ScheduledRunPromptIndex"],
+        [128, "ThreadContextSummaries"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -241,5 +275,71 @@ describe("V2 preview upgrade", () => {
         history,
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "reconciles earlier fork migration 111 ThreadContextSummaries and preserves its rows",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 110 });
+        yield* sql`
+          CREATE TABLE thread_context_summaries (
+            thread_id TEXT NOT NULL,
+            provider_thread_id TEXT,
+            to_run_ordinal INTEGER NOT NULL,
+            summary_json TEXT NOT NULL,
+            summary_chars INTEGER NOT NULL,
+            model TEXT NOT NULL,
+            prompt_tokens INTEGER NOT NULL,
+            output_tokens INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (thread_id, to_run_ordinal)
+          ) WITHOUT ROWID
+        `;
+        yield* sql`
+          INSERT INTO thread_context_summaries (
+            thread_id, provider_thread_id, to_run_ordinal, summary_json,
+            summary_chars, model, prompt_tokens, output_tokens, created_at
+          ) VALUES (
+            'thread-1', 'pt-1', 3, '{"summary":"kept"}',
+            18, 'claude-haiku-4-5', 100, 20, '2026-11-26T00:00:00.000Z'
+          )
+        `;
+        yield* sql`
+          INSERT INTO effect_sql_migrations (migration_id, name)
+          VALUES (111, 'ThreadContextSummaries')
+        `;
+
+        const executed = yield* runMigrations();
+        assert.deepStrictEqual(executed, [
+          [111, "SupersededRunAttemptIndex"],
+          [112, "LayoutCommandApprovals"],
+          [113, "WorkflowSkippedRuns"],
+          [114, "WorkflowRunIndexes"],
+          [115, "WorkflowRunTags"],
+          [116, "ForkHistoryMembership"],
+          [117, "WorkflowMailSender"],
+          [118, "WorkflowPools"],
+          [119, "WorkflowRunSubject"],
+          [120, "PeerLinkReachabilityErrors"],
+          [121, "AgentFeedbackErrorCode"],
+          [122, "WorkflowOpenedRunReceipts"],
+          [123, "WorkflowRunTagIndex"],
+          [124, "PullRequestThreadIndex"],
+          [125, "WorkflowRunReferenceLookup"],
+          [126, "ScheduledTaskPendingOutcome"],
+          [127, "ScheduledRunPromptIndex"],
+          [128, "ThreadContextSummaries"],
+        ]);
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        const summaries = yield* sql<{
+          readonly thread_id: string;
+          readonly summary_json: string;
+        }>`SELECT thread_id, summary_json FROM thread_context_summaries`;
+        assert.deepStrictEqual(summaries, [
+          { thread_id: "thread-1", summary_json: '{"summary":"kept"}' },
+        ]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

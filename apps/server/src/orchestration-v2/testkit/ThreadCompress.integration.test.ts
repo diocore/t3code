@@ -174,8 +174,9 @@ describe("ThreadCompress integration", () => {
     ),
   );
 
-  describe("a summary over the default 16 KB handoff cap", () => {
-    const goal = `Keep advisory locks. ${"g".repeat(30_000)}`;
+  describe("a summary over the default 64 KB handoff cap", () => {
+    const goal = `Keep advisory locks. ${"g".repeat(44_000)}`;
+    const largeResponse = { 1: `Long answer. ${"x".repeat(26_000)}` };
     const largeSummary = () =>
       Effect.succeed({
         sections: {
@@ -196,6 +197,7 @@ describe("ThreadCompress integration", () => {
         {
           name: "large-claude",
           threadId: ThreadId.make("thread:compress-large-claude"),
+          responseByRunOrdinal: largeResponse,
           summarize: largeSummary,
         },
         (context) =>
@@ -205,16 +207,18 @@ describe("ThreadCompress integration", () => {
             yield* context.settle();
             const second = (yield* Ref.get(context.capturedTurns)).at(-1);
             assert.include(second?.text, goal);
+            assert.include(second?.text, "## Recent runs");
             assert.notInclude(second?.text, "Summary truncated");
           }),
       ),
     );
 
-    it.live("is truncated with a marker for Codex, within its cap", () =>
+    it.live("drops optional sections for Codex so it fits within its 64 KB cap", () =>
       firstTurnThenCompress(
         {
           name: "large-codex",
           threadId: ThreadId.make("thread:compress-large-codex"),
+          responseByRunOrdinal: largeResponse,
           summarize: largeSummary,
         },
         (context) =>
@@ -225,7 +229,8 @@ describe("ThreadCompress integration", () => {
             const codexTurn = (yield* Ref.get(context.capturedTurns)).at(-1);
             assert.equal(codexTurn?.driver, "codex");
             assert.include(codexTurn?.text, OPENING);
-            assert.include(codexTurn?.text, "Summary truncated to fit this session");
+            assert.include(codexTurn?.text, goal);
+            assert.notInclude(codexTurn?.text, "## Recent runs");
             assert.isAtMost(Buffer.byteLength(codexTurn?.text ?? ""), 64_000);
           }),
       ),

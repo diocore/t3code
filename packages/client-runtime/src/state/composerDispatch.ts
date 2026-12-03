@@ -65,6 +65,8 @@ export function alternateComposerDispatchAction(
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */
 export function composerRunsDraftLocally(input: {
   readonly text: string;
+  /** The text a send reads `/feedback` and `/clear` from, when it strips more than `text`. */
+  readonly commandText?: string;
   readonly holdsOnlyText: boolean;
   readonly sideChat: boolean;
   readonly usageLimits: boolean;
@@ -76,11 +78,12 @@ export function composerRunsDraftLocally(input: {
 }): boolean {
   if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
   if (!input.holdsOnlyText) return false;
+  const commandText = input.commandText ?? input.text;
   return (
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
-    (input.codexFeedback && parseCodexFeedbackCommand(input.text) !== null) ||
-    (input.freshSession && isClearComposerCommand(input.text)) ||
-    (input.compress === true && parseCompressComposerCommand(input.text) !== null) ||
-    (input.interactionModeToggle === true && /^\/(plan|default)\s*$/i.test(input.text.trim()))
+    (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
+    (input.freshSession && isClearComposerCommand(commandText)) ||
+    (input.compress === true && parseCompressComposerCommand(commandText) !== null) ||
+    (input.interactionModeToggle === true && /^\/(plan|default)\s*$/i.test(commandText.trim()))
   );
 }

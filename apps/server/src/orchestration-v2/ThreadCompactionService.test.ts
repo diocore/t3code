@@ -358,9 +358,12 @@ describe("ThreadCompactionService", () => {
             commandId: CommandId.make("command:compress:delete"),
             threadId: before.thread.id,
           });
+          const beforePurge = yield* orchestrator.getThreadRecords(before.thread.id, ["runs"]);
+          assert.equal(
+            beforePurge.runs.find((run) => run.id === compressed.runId)?.status,
+            "cancelled",
+          );
           yield* worker.drain();
-          const { runs } = yield* orchestrator.getThreadRecords(before.thread.id, ["runs"]);
-          assert.equal(runs.find((run) => run.id === compressed.runId)?.status, "cancelled");
           assert.equal(yield* worker.drain(), 0);
         }),
     ),

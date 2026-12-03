@@ -72,6 +72,7 @@ export interface Scenario {
   readonly summarize?: Summarize;
   readonly autoCompress?: boolean;
   readonly backgroundWork?: boolean;
+  readonly responseByRunOrdinal?: Readonly<Record<number, string>>;
   readonly tokenUsageByRunOrdinal?: Readonly<
     Record<number, Omit<OrchestrationV2ProviderTurnTokenUsage, "updatedAt">>
   >;
@@ -163,7 +164,7 @@ export const runScenario = <A, E>(
         capturedTurns,
         backgroundWork,
         failResumeOnce,
-        responseByRunOrdinal: { 1: LONG_RESPONSE },
+        responseByRunOrdinal: scenario.responseByRunOrdinal ?? { 1: LONG_RESPONSE },
         tokenUsageByRunOrdinal: scenario.tokenUsageByRunOrdinal ?? {
           1: { usedTokens: 90_000, maxTokens: 200_000 },
         },
@@ -174,7 +175,7 @@ export const runScenario = <A, E>(
         capabilities: CodexProviderCapabilitiesV2,
         modelSelection: CODEX_MODEL_SELECTION,
         capturedTurns,
-        responseByRunOrdinal: { 1: LONG_RESPONSE },
+        responseByRunOrdinal: scenario.responseByRunOrdinal ?? { 1: LONG_RESPONSE },
       }),
     ]);
     return yield* Effect.gen(function* () {

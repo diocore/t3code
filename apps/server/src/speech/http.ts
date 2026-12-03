@@ -9,6 +9,7 @@ import {
   type EnvironmentSpeechModels,
   EnvironmentVoiceBodyLimit,
   EnvironmentVoiceSynthesizeBodyLimit,
+  requiredScopesForServerSettingsPatch,
   SPEECH_MAX_OPTIONS_BYTES,
   TextGenerationError,
 } from "@t3tools/contracts";
@@ -16,6 +17,7 @@ import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -118,6 +120,14 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "setCloudKey",
         Effect.fn("environment.voice.setCloudKey")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);
+          // The key is a setting, so saving it needs what the same settings patch would.
+          const { key } = args.payload;
+          const value = key === null || Redacted.isRedacted(key) ? "" : key;
+          for (const scope of requiredScopesForServerSettingsPatch({
+            cloudSpeechCredentials: { [args.params.provider]: value },
+          })) {
+            yield* requireEnvironmentScope(scope);
+          }
           yield* cloud
             .setKey(args.params.provider, args.payload.key)
             .pipe(Effect.catch((error) => failEnvironmentInternal("internal_error", error)));

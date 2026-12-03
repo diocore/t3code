@@ -4,8 +4,7 @@ import {
   type OrchestrationV2CompressRefusal,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
 const isCompressThreadError = Schema.is(OrchestrationV2CompressThreadError);
@@ -42,10 +41,7 @@ const COMPRESS_REFUSAL_MESSAGES = {
 } satisfies Record<OrchestrationV2CompressRefusal, string>;
 
 /** The refusal in the active language, or null when the failure is not a refusal. */
-export function compressRefusalMessage(
-  error: unknown,
-  resolve: MFunctionType = mFallback,
-): string | null {
+export function compressRefusalMessage(error: unknown, resolve: M = mFallback): string | null {
   const reason = compressRefusalReason(error);
   return reason === undefined ? null : resolve(COMPRESS_REFUSAL_MESSAGES[reason]);
 }

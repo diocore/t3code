@@ -59,56 +59,43 @@ function MarginReadyBody({
     <div className="flex flex-col gap-5">
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-border/70 bg-card/40 p-3.5">
-          <p className="text-xs text-muted-foreground">{gt("Estimated savings")}</p>
+          <p className="text-xs text-muted-foreground">{gt`Estimated savings`}</p>
           <p className="mt-1 text-2xl font-semibold text-foreground tabular-nums">
             {formatUsd(savings.cost_usd_est, locale)}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-            {gt("{tokens} tokens · {pct}", {
-              tokens: formatTokens(savings.tokens_est),
-              pct: formatPercent(savings.pct_est),
-            })}
+            {gt`${{ tokens: formatTokens(savings.tokens_est) }} tokens · ${{ pct: formatPercent(savings.pct_est) }}`}
           </p>
         </div>
 
         <div className="rounded-lg border border-border/70 bg-card/40 p-3.5">
-          <p className="text-xs text-muted-foreground">{gt("Proxied requests")}</p>
+          <p className="text-xs text-muted-foreground">{gt`Proxied requests`}</p>
           <p className="mt-1 text-2xl font-semibold text-foreground tabular-nums">
             {formatCount(totals.requests, locale)}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-            {gt("{cost} billed · {endpoint}", {
-              cost: formatUsd(totals.cost_usd, locale),
-              endpoint,
-            })}
+            {gt`${{ cost: formatUsd(totals.cost_usd, locale) }} billed · ${{ endpoint }}`}
           </p>
         </div>
 
         <div className="rounded-lg border border-border/70 bg-card/40 p-3.5">
-          <p className="text-xs text-muted-foreground">{gt("Compression & compaction")}</p>
+          <p className="text-xs text-muted-foreground">{gt`Compression & compaction`}</p>
           <p className="mt-1 text-2xl font-semibold text-foreground tabular-nums">
             {formatChars(totals.tier2_chars_reduced + totals.checkpoint_chars_reduced)}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-            {gt("Tier 2: {tier2} ({pct}) · Tier 3: {tier3}", {
-              tier2: formatChars(totals.tier2_chars_reduced),
-              pct: formatPercent(tier2Pct),
-              tier3: formatChars(totals.checkpoint_chars_reduced),
-            })}
+            {gt`Tier 2: ${{ tier2: formatChars(totals.tier2_chars_reduced) }} (${{ pct: formatPercent(tier2Pct) }}) · Tier 3: ${{ tier3: formatChars(totals.checkpoint_chars_reduced) }}`}
           </p>
         </div>
 
         <div className="rounded-lg border border-border/70 bg-card/40 p-3.5">
-          <p className="text-xs text-muted-foreground">{gt("Secrets & cache breaks")}</p>
+          <p className="text-xs text-muted-foreground">{gt`Secrets & cache breaks`}</p>
           <p className="mt-1 flex items-center gap-1.5 text-2xl font-semibold text-foreground tabular-nums">
             <ShieldCheckIcon className="size-4 text-success" aria-hidden />
             {formatCount(totals.secrets_redacted, locale)}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-            {gt("{breaks} cache breaks ({tokens} lost)", {
-              breaks: formatCount(totalBreakCount, locale),
-              tokens: formatTokens(totalBreakTokensLost),
-            })}
+            {gt`${{ breaks: formatCount(totalBreakCount, locale) }} cache breaks (${{ tokens: formatTokens(totalBreakTokensLost) }} lost)`}
           </p>
         </div>
       </div>
@@ -136,10 +123,10 @@ function MarginReadyBody({
           <table className="w-full text-sm whitespace-nowrap">
             <thead>
               <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                <th className="py-2 pl-2 font-normal">{gt("Model")}</th>
-                <th className="py-2 pl-4 text-right font-normal">{gt("Requests")}</th>
-                <th className="py-2 pl-4 text-right font-normal">{gt("Cache read")}</th>
-                <th className="py-2 pl-4 text-right font-normal">{gt("Cost")}</th>
+                <th className="py-2 pl-2 font-normal">{gt`Model`}</th>
+                <th className="py-2 pl-4 text-right font-normal">{gt`Requests`}</th>
+                <th className="py-2 pl-4 text-right font-normal">{gt`Cache read`}</th>
+                <th className="py-2 pl-4 text-right font-normal">{gt`Cost`}</th>
               </tr>
             </thead>
             <tbody>
@@ -184,9 +171,9 @@ export function MarginStatsSection({ environmentId }: { readonly environmentId: 
     <section className="flex flex-col gap-4 border-t border-border/70 pt-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm font-medium text-foreground">{gt("Margin proxy")}</h2>
+          <h2 className="text-sm font-medium text-foreground">{gt`Margin proxy`}</h2>
           <p className="text-xs text-muted-foreground">
-            {gt("Claude Code traffic routed through {endpoint}", { endpoint: value.endpoint })}
+            {gt`Claude Code traffic routed through ${{ endpoint: value.endpoint }}`}
           </p>
         </div>
 
@@ -208,17 +195,17 @@ export function MarginStatsSection({ environmentId }: { readonly environmentId: 
             size="xs"
             variant="outline"
           >
-            <Toggle value="today">{gt("Today")}</Toggle>
-            <Toggle value="7d">{gt("7d")}</Toggle>
-            <Toggle value="30d">{gt("30d")}</Toggle>
-            <Toggle value="all">{gt("All")}</Toggle>
+            <Toggle value="today">{gt`Today`}</Toggle>
+            <Toggle value="7d">{gt`7d`}</Toggle>
+            <Toggle value="30d">{gt`30d`}</Toggle>
+            <Toggle value="all">{gt`All`}</Toggle>
           </ToggleGroup>
 
           <Button
             size="xs"
             variant="outline"
             onClick={() => appAtomRegistry.refresh(atom)}
-            aria-label={gt("Refresh Margin proxy stats")}
+            aria-label={gt`Refresh Margin proxy stats`}
           >
             <RefreshCwIcon className="size-3.5" aria-hidden />
           </Button>
@@ -229,10 +216,7 @@ export function MarginStatsSection({ environmentId }: { readonly environmentId: 
         <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
           <TriangleAlertIcon className="size-4 shrink-0 text-warning" aria-hidden />
           <span>
-            {gt("Margin proxy unreachable at {endpoint}: {message}", {
-              endpoint: value.endpoint,
-              message: value.message,
-            })}
+            {gt`Margin proxy unreachable at ${{ endpoint: value.endpoint }}: ${{ message: value.message }}`}
           </span>
         </div>
       ) : (
