@@ -325,9 +325,9 @@ In Claude threads, send `/compress` to start a fresh session that begins with a
 summary of the thread, so it keeps what came before. See
 [compress into a fresh session](./providers-claude.md#compress-into-a-fresh-session).
 
-On web and desktop, turn on **Context window** in **Settings → Appearance →
-Thread details** to see context usage in the thread details card. It appears
-once the provider reports usage.
+On web and desktop, the thread details card shows **Context window** usage once
+the provider reports it. Show or hide it in **Settings → Appearance → Thread
+details**, or by right-clicking the card.
 
 Claude instances can also compact idle threads for you. See
 [compact long conversations](./providers-claude.md#compact-long-conversations).

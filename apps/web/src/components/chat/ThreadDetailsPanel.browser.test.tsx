@@ -1,3 +1,4 @@
+import { type ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import {
   EnvironmentId,
   ProjectId,
@@ -5,6 +6,7 @@ import {
   type ScopedThreadRef,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -82,6 +84,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 });
 
 import { render } from "../../../test/render";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
@@ -105,23 +108,52 @@ const linkedPullRequest: ThreadPullRequestLink = {
   stack: null,
 };
 
+const sampleContextWindow: ContextWindowSnapshot = {
+  usedTokens: 94_797,
+  totalProcessedTokens: null,
+  maxTokens: 1_048_576,
+  remainingTokens: 953_779,
+  usedPercentage: (94_797 / 1_048_576) * 100,
+  remainingPercentage: 100 - (94_797 / 1_048_576) * 100,
+  inputTokens: null,
+  cachedInputTokens: null,
+  outputTokens: null,
+  reasoningOutputTokens: null,
+  lastUsedTokens: null,
+  lastInputTokens: null,
+  lastCachedInputTokens: null,
+  lastOutputTokens: null,
+  lastReasoningOutputTokens: null,
+  toolUses: null,
+  durationMs: null,
+  compactsAutomatically: true,
+  autoCompactThreshold: null,
+  cost: null,
+  updatedAt: "2026-12-03T22:00:00.000Z",
+};
+
 function setup(input: {
   workspaceRoot: string;
   folder: string;
   pullRequests?: ThreadPullRequestLink[];
   configLoaded?: boolean;
+  clientSettings?: Partial<ClientSettings>;
 }) {
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
   state.pullRequests = input.pullRequests ?? [];
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...input.clientSettings });
   const anchor = document.createElement("div");
   document.body.append(anchor);
   return {
     anchor: { current: anchor },
     handle: PopoverCreateHandle(),
-    [Symbol.dispose]: () => anchor.remove(),
+    [Symbol.dispose]: () => {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+      anchor.remove();
+    },
   };
 }
 
@@ -137,11 +169,13 @@ function Panel({
   fixture,
   draftEnvMode,
   onMachines = false,
+  contextWindow = null,
 }: {
   fixture: ReturnType<typeof setup>;
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
   onMachines?: boolean;
+  contextWindow?: ContextWindowSnapshot | null;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -191,7 +225,13 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
-        usage={{} as never}
+        usage={{
+          providerInstanceId: null,
+          model: null,
+          providers: [],
+          sources: [],
+          contextWindow,
+        }}
       />
     </ChatCanvasContext>
   );
@@ -249,5 +289,28 @@ it("offers no Initialize Git before the server config says where No project live
   await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Initialize Git" }))
+    .not.toBeInTheDocument();
+});
+
+it("shows context window usage by default once reported", async () => {
+  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  await using _screen = await render(
+    <Panel fixture={fixture} contextWindow={sampleContextWindow} />,
+  );
+  await expect.element(page.getByRole("region", { name: "Context window" })).toBeVisible();
+  await expect.element(page.getByText("95k / 1m")).toBeVisible();
+});
+
+it("hides context window usage when disabled in thread details settings", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    clientSettings: { threadDetailsItems: { context: false } },
+  });
+  await using _screen = await render(
+    <Panel fixture={fixture} contextWindow={sampleContextWindow} />,
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Context window" }))
     .not.toBeInTheDocument();
 });
