@@ -139,7 +139,7 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - `/compress` (Claude threads) starts a fresh session seeded with a summary of the thread. See [compress into a fresh session](./providers-claude.md#compress-into-a-fresh-session).
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
-- Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
+- On web and desktop, the thread details card shows **Context window** usage once the provider reports it (show or hide it in **Settings → Appearance → Thread details** or by right-clicking the card). For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
 ## Goals
 

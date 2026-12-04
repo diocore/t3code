@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { type ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
@@ -9,6 +10,7 @@ import {
   type ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -172,6 +174,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
@@ -195,6 +198,30 @@ const linkedPullRequest: ThreadPullRequestLink = {
   stack: null,
 };
 
+const sampleContextWindow: ContextWindowSnapshot = {
+  usedTokens: 94_797,
+  totalProcessedTokens: null,
+  maxTokens: 1_048_576,
+  remainingTokens: 953_779,
+  usedPercentage: (94_797 / 1_048_576) * 100,
+  remainingPercentage: 100 - (94_797 / 1_048_576) * 100,
+  inputTokens: null,
+  cachedInputTokens: null,
+  outputTokens: null,
+  reasoningOutputTokens: null,
+  lastUsedTokens: null,
+  lastInputTokens: null,
+  lastCachedInputTokens: null,
+  lastOutputTokens: null,
+  lastReasoningOutputTokens: null,
+  toolUses: null,
+  durationMs: null,
+  compactsAutomatically: true,
+  autoCompactThreshold: null,
+  cost: null,
+  updatedAt: "2026-12-03T22:00:00.000Z",
+};
+
 function setup(input: {
   workspaceRoot: string;
   folder: string;
@@ -203,6 +230,7 @@ function setup(input: {
   hasServerThread?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
   draftId?: DraftId;
+  clientSettings?: Partial<ClientSettings>;
 }) {
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
@@ -238,6 +266,7 @@ function setup(input: {
       )
     : null;
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...input.clientSettings });
   const anchor = document.createElement("div");
   document.body.append(anchor);
   return {
@@ -245,6 +274,7 @@ function setup(input: {
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
       anchor.remove();
     },
   };
@@ -268,6 +298,7 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  contextWindow = null,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -279,6 +310,7 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  contextWindow?: ContextWindowSnapshot | null;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -336,7 +368,13 @@ function Panel({
         onAddProjectScript={scriptResult}
         onUpdateProjectScript={scriptResult}
         onDeleteProjectScript={scriptResult}
-        usage={{} as never}
+        usage={{
+          providerInstanceId: null,
+          model: null,
+          providers: [],
+          sources: [],
+          contextWindow,
+        }}
         taskList={null}
       />
     </ChatCanvasContext>
@@ -470,4 +508,27 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("shows context window usage by default once reported", async () => {
+  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+  await using _screen = await render(
+    <Panel fixture={fixture} contextWindow={sampleContextWindow} />,
+  );
+  await expect.element(page.getByRole("region", { name: "Context window" })).toBeVisible();
+  await expect.element(page.getByText("95k / 1m")).toBeVisible();
+});
+
+it("hides context window usage when disabled in thread details settings", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    clientSettings: { threadDetailsItems: { context: false } },
+  });
+  await using _screen = await render(
+    <Panel fixture={fixture} contextWindow={sampleContextWindow} />,
+  );
+  await expect
+    .element(page.getByRole("region", { name: "Context window" }))
+    .not.toBeInTheDocument();
 });
