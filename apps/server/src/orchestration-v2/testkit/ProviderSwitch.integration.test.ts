@@ -7271,6 +7271,130 @@ describe("orchestration v2 provider switching", () => {
       }),
   );
 
+  // regression: a rollback left an ACP thread on a fresh native session, and its next /compact summarized nothing.
+  it.live("refuses to compact the fresh native session a rollback leaves behind", () =>
+    Effect.gen(function* () {
+      const name = "rollback-then-compact";
+      const cwd = yield* checkpointWorkspace(name);
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const nativeThreadGeneration = yield* Ref.make(0);
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: GROK_MODEL_SELECTION.instanceId,
+          driver: GROK_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          modelSelection: GROK_MODEL_SELECTION,
+          responseByRunOrdinal: { 1: "noted", 2: "noted", 3: "noted" },
+          capturedTurns,
+          nativeThreadGeneration,
+          rollback: "replaces_native_thread",
+        }),
+      ]);
+      const compactThreadId = ThreadId.make(`thread:${name}`);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const send = (messageName: string, text: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`command:${name}:${messageName}`),
+            threadId: compactThreadId,
+            messageId: MessageId.make(`message:${name}:${messageName}`),
+            text,
+            attachments: [],
+            modelSelection: GROK_MODEL_SELECTION,
+            dispatchMode: { type: "start_immediately" },
+          });
+        const settle = worker.drain().pipe(
+          Effect.andThen(waitForIdle(compactThreadId)),
+          Effect.tap(() => worker.drain()),
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`command:${name}:create`),
+          threadId: compactThreadId,
+          projectId,
+          title: "Rollback then compact",
+          modelSelection: GROK_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* send("first", "My favourite colour is teal.");
+        yield* settle;
+        yield* send("second", "My favourite animal is an otter.");
+        const beforeRollback = yield* settle;
+        const keptCheckpoint = beforeRollback.checkpoints.find(
+          (checkpoint) => checkpoint.appRunOrdinal === 1 && checkpoint.status === "ready",
+        );
+        if (keptCheckpoint === undefined) {
+          return yield* Effect.die("Expected a checkpoint after the first turn.");
+        }
+        yield* orchestrator.dispatch({
+          type: "checkpoint.rollback",
+          commandId: CommandId.make(`command:${name}:rollback`),
+          threadId: compactThreadId,
+          scopeId: keptCheckpoint.scopeId,
+          checkpointId: keptCheckpoint.id,
+          restoreFiles: false,
+        });
+        yield* orchestrator.streamStoredEvents.pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.threadId === compactThreadId &&
+              event.payload.ordinal === 2 &&
+              event.payload.status === "rolled_back",
+          ),
+          Stream.runHead,
+        );
+        yield* worker.drain();
+        const turnsBeforeCompact = (yield* Ref.get(capturedTurns)).length;
+
+        yield* send("compact", "/compact");
+        const compacted = yield* settle;
+
+        // Compacting the rollback's empty native session would summarize nothing.
+        assert.equal((yield* Ref.get(capturedTurns)).length, turnsBeforeCompact);
+        assert.equal(compacted.runs.at(-1)?.status, "failed");
+        assert.isTrue(
+          compacted.turnItems.some(
+            (item) => item.type === "compaction" && item.status === "failed",
+          ),
+        );
+
+        yield* send("next", "Continue");
+        yield* settle;
+        const next = (yield* Ref.get(capturedTurns)).at(-1);
+        assert.include(next!.text, "favourite colour is teal");
+        assert.notInclude(next!.text, "otter");
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name,
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: {
+                  type: "readOnly",
+                  access: { type: "fullAccess" },
+                  networkAccess: false,
+                },
+              },
+            },
+            layerRegistry,
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect.each([
     "same-provider-retry",
     "cancelled-dropped",

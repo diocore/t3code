@@ -1244,48 +1244,56 @@ export const layer: Layer.Layer<
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
-      if (
+      const compactsEmptySession = (
+        pending: ReadonlyArray<OrchestrationV2ContextHandoff>,
+        nativeThread: OrchestrationV2ProviderThread,
+      ) =>
         session.injectHistory === undefined &&
         providerMessage.attachments.length === 0 &&
         providerMessage.text.trim().toLowerCase() === "/compact" &&
-        handoffs.some(
+        pending.some(
           (handoff) =>
             handoff.strategy === "full_thread_summary" &&
-            (providerThread.nativeThreadRef === null ||
-              handoff.delivery?.nativeThreadId !== providerThread.nativeThreadRef.nativeId ||
+            (nativeThread.nativeThreadRef === null ||
+              handoff.delivery?.nativeThreadId !== nativeThread.nativeThreadRef.nativeId ||
               handoff.delivery.status === "pending"),
-        )
-      ) {
-        const now = yield* DateTime.now;
-        yield* settleRunBeforeStart({
-          run,
-          rootNode,
-          attempt,
-          turnItems: projection.turnItems,
-          signal: "empty-compaction",
-          status: "failed",
-          now,
-          startedAt: now,
-          providerInstanceId: run.providerInstanceId,
-          itemProviderThreadId: providerThread.id,
-          item: {
-            type: "compaction",
-            title: "Nothing to compact yet",
-            driver: session.driver,
-            summary:
-              "This thread's earlier conversation reaches the agent with your next message. Send a message before compacting.",
-          },
-          providerThreadUpdate: {
-            ...providerThread,
-            status:
-              providerThread.status === "error"
-                ? "error"
-                : providerThread.nativeThreadRef === null
-                  ? "not_loaded"
-                  : "idle",
-            updatedAt: now,
-          },
-        });
+        );
+      const settleEmptyCompaction = Effect.fn("ProviderTurnStartService.settleEmptyCompaction")(
+        function* (nativeThread: OrchestrationV2ProviderThread) {
+          const now = yield* DateTime.now;
+          yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "empty-compaction",
+            status: "failed",
+            now,
+            startedAt: now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "compaction",
+              title: "Nothing to compact yet",
+              driver: session.driver,
+              summary:
+                "This thread's earlier conversation reaches the agent with your next message. Send a message before compacting.",
+            },
+            providerThreadUpdate: {
+              ...nativeThread,
+              status:
+                nativeThread.status === "error"
+                  ? "error"
+                  : nativeThread.nativeThreadRef === null
+                    ? "not_loaded"
+                    : "idle",
+              updatedAt: now,
+            },
+          });
+        },
+      );
+      if (compactsEmptySession(handoffs, providerThread)) {
+        yield* settleEmptyCompaction(providerThread);
         return;
       }
       const cutTurn = unsettledStoppedProviderTurn(
@@ -2334,6 +2342,12 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      // A rollback or lost session replaces the native session only now, with a recovery summary.
+      const replacementThread = { ...loadedProviderThread, id: providerThread.id };
+      if (compactsEmptySession(effectiveHandoffs, replacementThread)) {
+        yield* settleEmptyCompaction(replacementThread);
+        return;
+      }
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
