@@ -2491,7 +2491,6 @@
   "4605c6c6f05a9964": "A fork or merge is still being applied to this thread; send a message first.",
   "78caa8bc3766101d": "/compress is available only on Claude threads.",
   "59438d9ebef818bc": "There is nothing to compress since the last fresh session.",
-  "3a7d5ada718da53d": "This thread does not need compressing yet.",
   "68fff156447bc85c": "This compress can no longer be undone.",
   "94bf1f38fc8b649e": [["host"], "이(가) 60초 안에 메시지를 확인하지 않았습니다."],
   "43f8b64a91308514": "Git URL",

@@ -29,7 +29,6 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -179,7 +178,6 @@ const runUpdated = (run: Records["runs"][number]): OrchestrationV2DomainEvent =>
 
 const harness = Effect.fn("harness")(function* (input: {
   readonly data: Records;
-  readonly autoCompress?: boolean;
   readonly summarize?: (
     request: ContextSummaryGenerationInput,
   ) => Effect.Effect<ContextSummaryGenerationResult, TextGenerationError>;
@@ -187,23 +185,10 @@ const harness = Effect.fn("harness")(function* (input: {
   const fixture = { data: input.data };
   const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const repositoryWrites = yield* Queue.unbounded<string>();
-  const backgroundAttempts = yield* Queue.unbounded<void>();
   const calls: Array<ContextSummaryGenerationInput> = [];
   const warnings: Array<unknown> = [];
   const chunkLogs: Array<unknown> = [];
   let dispatches = 0;
-  const tracer = Tracer.make({
-    span(options) {
-      const span = new Tracer.NativeSpan(options);
-      const end = span.end.bind(span);
-      span.end = (...args) => {
-        end(...args);
-        if (span.name === "RollingSummaryService.summarizeInBackground")
-          Queue.offerUnsafe(backgroundAttempts, undefined);
-      };
-      return span;
-    },
-  });
   const summarize =
     input.summarize ??
     ((request: ContextSummaryGenerationInput) =>
@@ -225,6 +210,8 @@ const harness = Effect.fn("harness")(function* (input: {
           real
             .invalidateFrom(thread, ordinal)
             .pipe(Effect.tap(() => Queue.offer(repositoryWrites, `invalidate:${ordinal}`))),
+        deleteThread: (thread) =>
+          real.deleteThread(thread).pipe(Effect.tap(() => Queue.offer(repositoryWrites, "delete"))),
       });
     }),
   ).pipe(Layer.provide(ThreadContextSummaries.layer));
@@ -250,10 +237,7 @@ const harness = Effect.fn("harness")(function* (input: {
         Effect.sync(() => filterRecords(filter) as never),
     }),
     Layer.mock(ServerSettings.ServerSettingsService)({
-      getSettings: Effect.succeed({
-        ...DEFAULT_SERVER_SETTINGS,
-        autoCompress: input.autoCompress ?? true,
-      }),
+      getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
     }),
     Layer.mock(TextGeneration.TextGeneration)({
       generateContextSummary: (request) =>
@@ -288,7 +272,7 @@ const harness = Effect.fn("harness")(function* (input: {
   );
   const service = Context.get(context, RollingSummaryService.RollingSummaryService);
   const repository = Context.get(context, ThreadContextSummaries.ThreadContextSummaryRepository);
-  yield* service.start().pipe(Effect.provide(context), Effect.withTracer(tracer));
+  yield* service.start().pipe(Effect.provide(context));
   return {
     fixture,
     service,
@@ -299,7 +283,10 @@ const harness = Effect.fn("harness")(function* (input: {
     dispatches: () => dispatches,
     send: (event: OrchestrationV2DomainEvent) => Queue.offer(events, event),
     nextWrite: Queue.take(repositoryWrites),
-    nextBackgroundAttempt: Queue.take(backgroundAttempts),
+    summarizeAll: service.compressSnapshot(threadId, { keepTailTokens: 0 }).pipe(
+      Effect.provide(context),
+      Effect.map((snapshot) => snapshot.summaryThrough),
+    ),
   };
 });
 
@@ -349,7 +336,7 @@ describe("RollingSummaryService", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const test = yield* harness({ data: longHistory() });
-        yield* test.send(runUpdated(test.fixture.data.runs[2]!));
+        expect(yield* test.summarizeAll).toBe(3);
 
         expect(yield* test.nextWrite).toBe("insert:2");
         expect(yield* test.nextWrite).toBe("insert:3");
@@ -395,48 +382,11 @@ describe("RollingSummaryService", () => {
     ),
   );
 
-  it.effect.each([
-    { name: "below 80K context tokens", autoCompress: true, usedTokens: 79_999 },
-    { name: "with automatic compress off", autoCompress: false, usedTokens: 100_000 },
-  ] as const)("does no background work $name, but catchUp still summarizes", (scenario) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const test = yield* harness({
-          data: records({ runChars: [60_000, 60_000, 60_000], usedTokens: scenario.usedTokens }),
-          autoCompress: scenario.autoCompress,
-        });
-        yield* test.send(runUpdated(test.fixture.data.runs[2]!));
-        yield* test.nextBackgroundAttempt;
-        expect(test.calls).toHaveLength(0);
-
-        const caughtUp = yield* test.service.catchUp(threadId);
-        expect(caughtUp?.toRunOrdinal).toBe(3);
-        expect(caughtUp?.summary.goal).toBe("through 3");
-        expect(test.calls).toHaveLength(2);
-      }),
-    ),
-  );
-
-  it.effect("summarizes a small tail once the thread has been idle for compressIdleMinutes", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const test = yield* harness({ data: records({ runChars: [2_000], usedTokens: 100_000 }) });
-        yield* test.send(runUpdated(test.fixture.data.runs[0]!));
-        yield* test.nextBackgroundAttempt;
-        expect(test.calls).toHaveLength(0);
-
-        yield* TestClock.adjust("30 minutes");
-        expect(yield* test.nextWrite).toBe("insert:1");
-        expect(test.calls).toHaveLength(1);
-      }),
-    ),
-  );
-
   it.effect("drops links that cover a run rolled back while no event arrived", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const test = yield* harness({ data: longHistory() });
-        expect((yield* test.service.catchUp(threadId))?.toRunOrdinal).toBe(3);
+        expect(yield* test.summarizeAll).toBe(3);
         expect(yield* test.nextWrite).toBe("insert:2");
         expect(yield* test.nextWrite).toBe("insert:3");
 
@@ -450,11 +400,11 @@ describe("RollingSummaryService", () => {
             { ...third!, status: "rolled_back", completedAt: yield* DateTime.now },
           ],
         };
-        const caughtUp = yield* test.service.catchUp(threadId);
+        const summarizedThrough = yield* test.summarizeAll;
 
         expect(yield* test.nextWrite).toBe("invalidate:2");
         expect(yield* test.nextWrite).toBe("insert:1");
-        expect(caughtUp?.toRunOrdinal).toBe(1);
+        expect(summarizedThrough).toBe(1);
         expect(test.calls).toHaveLength(3);
         expect(test.calls[2]).toMatchObject({ firstRunOrdinal: 1, lastRunOrdinal: 1 });
       }),
@@ -480,7 +430,7 @@ describe("RollingSummaryService", () => {
           },
         });
 
-        expect((yield* test.service.catchUp(threadId))?.toRunOrdinal).toBe(3);
+        expect(yield* test.summarizeAll).toBe(3);
         expect(test.calls).toHaveLength(1);
         expect(test.calls[0]!.transcript).toContain("=== RUN 1 ===");
         expect(test.calls[0]!.transcript).not.toContain("=== RUN 2 ===");
@@ -505,7 +455,7 @@ describe("RollingSummaryService", () => {
                 usage: { promptTokens, outputTokens: 6_000, turns },
               }),
           });
-          yield* test.send(runUpdated(test.fixture.data.runs[2]!));
+          yield* test.summarizeAll;
           expect(yield* test.nextWrite).toBe("insert:2");
           expect(yield* test.nextWrite).toBe("insert:3");
 
@@ -532,12 +482,9 @@ describe("RollingSummaryService", () => {
           detail: "Claude usage limit reached.",
         });
         const test = yield* harness({ data: longHistory(), summarize: () => Effect.fail(failure) });
-        yield* test.send(runUpdated(test.fixture.data.runs[2]!));
-        yield* test.nextBackgroundAttempt;
 
+        expect(yield* Effect.flip(test.summarizeAll)).toBe(failure);
         expect(test.calls).toHaveLength(1);
-        expect(test.warnings).toEqual([["rolling summary skipped", { threadId, cause: failure }]]);
-        expect(yield* Effect.flip(test.service.catchUp(threadId))).toBe(failure);
         expect(Option.isNone(yield* test.repository.latest(threadId))).toBe(true);
         expect(test.dispatches()).toBe(0);
       }),
@@ -617,19 +564,40 @@ describe("RollingSummaryService", () => {
           usedTokens: 100_000,
         });
         const test = yield* harness({ data: { ...base, runs: base.runs.slice(0, 3) } });
-        expect((yield* test.service.catchUp(threadId))?.toRunOrdinal).toBe(3);
+        expect(yield* test.summarizeAll).toBe(3);
 
         test.fixture.data = withFreshRuns(
           { ...base, runs: base.runs.slice(0, 5) },
           { 4: { kind: "compress" } },
         );
-        expect((yield* test.service.catchUp(threadId))?.toRunOrdinal).toBe(5);
+        expect(yield* test.summarizeAll).toBe(5);
         expect(test.calls[2]).toMatchObject({ firstRunOrdinal: 5, lastRunOrdinal: 5 });
         expect(test.calls[2]!.priorSummary?.goal).toBe("through 3");
 
         test.fixture.data = withFreshRuns(base, { 4: { kind: "compress" }, 6: { kind: "clear" } });
-        expect((yield* test.service.catchUp(threadId))?.toRunOrdinal).toBe(7);
+        expect(yield* test.summarizeAll).toBe(7);
         expect(test.calls[3]).toMatchObject({ firstRunOrdinal: 6, priorSummary: null });
+      }),
+    ),
+  );
+
+  it.effect("deletes a thread's summaries with the thread", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const test = yield* harness({ data: longHistory() });
+        yield* test.summarizeAll;
+        expect(Option.isSome(yield* test.repository.latest(threadId))).toBe(true);
+
+        yield* test.send({
+          id: EventId.make("event-thread-deleted"),
+          type: "thread.deleted",
+          threadId,
+          occurredAt: at,
+          payload: { ...test.fixture.data.thread, deletedAt: at },
+        } as OrchestrationV2DomainEvent);
+        while ((yield* test.nextWrite) !== "delete");
+
+        expect(Option.isNone(yield* test.repository.latest(threadId))).toBe(true);
       }),
     ),
   );

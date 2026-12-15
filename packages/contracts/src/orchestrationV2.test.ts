@@ -850,7 +850,6 @@ describe("/compress contract fields", () => {
       focus: "keep auth",
     });
     expect(() => decodeInput({ threadId: "thread-1", focus: "x".repeat(2_001) })).toThrow();
-    expect(() => decodeInput({ threadId: "thread-1", trigger: "scheduled" })).toThrow();
   });
 
   it("names /compact when background work refuses a compress", () => {

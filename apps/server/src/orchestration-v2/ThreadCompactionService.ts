@@ -10,20 +10,14 @@ import {
 } from "@t3tools/contracts";
 import { renderSummaryRun } from "@t3tools/provider-core/server/contextSummary";
 import { estimateTextTokens } from "@t3tools/provider-core/server/handoffBudget";
-import { autoCompressDue } from "@t3tools/shared/claudeCompaction";
 import { parseCompressComposerCommand } from "@t3tools/shared/composerTrigger";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
-import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
-import { forkParked } from "../serverActivation.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import {
   buildCompressHandoffText,
   COMPRESS_TAIL_TOKENS,
@@ -45,7 +39,6 @@ const WORKING_SET_ITEM_TYPES = [
 
 export interface CompressOptions {
   readonly focus?: string | undefined;
-  readonly trigger?: "manual" | "automatic" | undefined;
   readonly createdBy?: OrchestrationV2Actor | undefined;
   readonly creationSource?: OrchestrationV2CreationSource | undefined;
 }
@@ -70,7 +63,6 @@ export class ThreadCompactionService extends Context.Service<
       readonly threadId: ThreadId;
       readonly runId: RunId;
     }) => Effect.Effect<void>;
-    readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/orchestration-v2/ThreadCompactionService") {}
 
@@ -81,7 +73,6 @@ const isFinishedRun = (run: OrchestrationV2Run) =>
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const rollingSummary = yield* RollingSummaryService.RollingSummaryService;
   const random = yield* SecureRandom.SecureRandom;
 
@@ -90,44 +81,11 @@ const make = Effect.gen(function* () {
       ? new OrchestrationV2CompressThreadError({ threadId, reason: cause.reason })
       : new OrchestrationV2CompressThreadError({ threadId, cause });
 
-  const compressDue = Effect.fn("ThreadCompactionService.compressDue")(function* (
-    threadId: ThreadId,
-    moment: "send" | "turn-end",
-  ) {
-    const settings = yield* serverSettings.getSettings;
-    const thread = yield* projections.getThread(threadId);
-    const activeProviderThreadIds =
-      thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
-    const records = yield* projections.getThreadRecords(threadId, ["runs", "providerTurns"], {
-      providerTurnThreadIds: activeProviderThreadIds,
-      latestProviderTurnUsageOnly: true,
-    });
-    const latestUsage = records.providerTurns
-      .filter((turn) => turn.providerThreadId === thread.activeProviderThreadId && turn.tokenUsage)
-      .map((turn) => turn.tokenUsage!)
-      .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-    const lastCompleted = records.runs
-      .filter((run) => run.status === "completed" && run.completedAt !== null)
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0];
-    return autoCompressDue({
-      settings,
-      thread,
-      latestUsage,
-      lastCompletedAtMs:
-        lastCompleted?.completedAt == null
-          ? null
-          : DateTime.toEpochMillis(lastCompleted.completedAt),
-      nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-      moment,
-    });
-  });
-
   const dispatchStart = Effect.fn("ThreadCompactionService.dispatchStart")(function* (
     threadId: ThreadId,
     input: {
       readonly commandId: CommandId;
       readonly focus: string | undefined;
-      readonly trigger: "manual" | "automatic";
       readonly createdBy: OrchestrationV2Actor;
       readonly creationSource: OrchestrationV2CreationSource;
     },
@@ -140,7 +98,6 @@ const make = Effect.gen(function* () {
         threadId,
         messageId: MessageId.make(`compress:${input.commandId}`),
         ...(focus ? { focus } : {}),
-        trigger: input.trigger,
         createdBy: input.createdBy,
         creationSource: input.creationSource,
       })
@@ -154,21 +111,12 @@ const make = Effect.gen(function* () {
   const compress: ThreadCompactionService["Service"]["compress"] = Effect.fn(
     "ThreadCompactionService.compress",
   )(function* (threadId, options = {}) {
-    const trigger = options.trigger ?? "manual";
-    if (trigger === "automatic") {
-      const due = yield* compressDue(threadId, "send").pipe(
-        Effect.mapError((cause) => new OrchestrationV2CompressThreadError({ threadId, cause })),
-      );
-      if (!due)
-        return yield* new OrchestrationV2CompressThreadError({ threadId, reason: "not-due" });
-    }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     return yield* dispatchStart(threadId, {
       commandId: CommandId.make(`server:compress:${threadId}:${uuid}`),
       focus: options.focus,
-      trigger,
-      createdBy: options.createdBy ?? (trigger === "automatic" ? "agent" : "user"),
-      creationSource: trigger === "automatic" ? "server" : (options.creationSource ?? "web"),
+      createdBy: options.createdBy ?? "user",
+      creationSource: options.creationSource ?? "web",
     });
   });
 
@@ -379,42 +327,7 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  const compressAtTurnEnd = Effect.fn("ThreadCompactionService.compressAtTurnEnd")(
-    function* (threadId: ThreadId, completedRunId: RunId) {
-      if (!(yield* serverSettings.getSettings).autoCompress) return;
-      if (!(yield* compressDue(threadId, "turn-end"))) return;
-      yield* dispatchStart(threadId, {
-        // One automatic compress per completed run, even across duplicate events.
-        commandId: CommandId.make(`server:auto-compress:${threadId}:${completedRunId}`),
-        focus: undefined,
-        trigger: "automatic",
-        createdBy: "agent",
-        creationSource: "server",
-      });
-    },
-    (effect, threadId) =>
-      effect.pipe(
-        Effect.catch((cause) =>
-          cause._tag === "OrchestrationV2CompressThreadError" && cause.reason !== undefined
-            ? Effect.void
-            : Effect.logWarning("automatic compress skipped", { threadId, cause }),
-        ),
-      ),
-  );
-
-  const start = Effect.fn("ThreadCompactionService.start")(function* () {
-    yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "run.updated" &&
-        event.payload.status === "completed" &&
-        event.payload.compress !== true
-          ? compressAtTurnEnd(event.threadId, event.payload.id)
-          : Effect.void,
-      ),
-    );
-  });
-
-  return ThreadCompactionService.of({ compress, undoCompress, executeCompress, start });
+  return ThreadCompactionService.of({ compress, undoCompress, executeCompress });
 });
 
 export const layer = Layer.effect(ThreadCompactionService, make);

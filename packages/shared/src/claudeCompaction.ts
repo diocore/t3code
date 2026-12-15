@@ -50,20 +50,6 @@ export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
 // getContextUsage reports a 150,000 window as a 117,000 threshold, for every catalog model.
 export const CLAUDE_AUTO_COMPACT_RESERVE_TOKENS = 33_000;
 
-/** The context size at which Claude compacts natively, when the usage report says enough to know. */
-export function claudeAutoCompactAt(usage: {
-  readonly autoCompactThreshold?: number | undefined;
-  readonly maxTokens?: number | null | undefined;
-}): number | undefined {
-  if (usage.autoCompactThreshold !== undefined) return usage.autoCompactThreshold;
-  return usage.maxTokens == null || usage.maxTokens <= CLAUDE_AUTO_COMPACT_RESERVE_TOKENS
-    ? undefined
-    : usage.maxTokens - CLAUDE_AUTO_COMPACT_RESERVE_TOKENS;
-}
-
-/** A turn ending at this share of Claude's compaction point compresses before Claude compacts. */
-const AUTO_COMPRESS_THRESHOLD_RATIO = 0.7;
-
 /** Subagents, side chats and workflow steps keep their session: their parent reads it. */
 export function compressLineageListed(lineage: {
   readonly relationshipToParent?: string | null | undefined;
@@ -74,51 +60,6 @@ export function compressLineageListed(lineage: {
     lineage.relationshipToParent !== "subagent" &&
     lineage.sideChat !== true &&
     lineage.workflowStep !== true
-  );
-}
-
-/** Whether auto-compress should replace the thread's session now: before a send, or at turn end. */
-export function autoCompressDue(input: {
-  readonly settings: {
-    readonly autoCompress: boolean;
-    readonly compressIdleMinutes: number;
-    readonly providerInstances: Readonly<Record<string, { readonly driver: string }>>;
-  };
-  readonly thread: {
-    readonly providerInstanceId: string;
-    readonly lineage: {
-      readonly relationshipToParent?: string | null | undefined;
-      readonly sideChat?: boolean | undefined;
-      readonly workflowStep?: boolean | undefined;
-    };
-  };
-  readonly latestUsage:
-    | {
-        readonly usedTokens: number;
-        readonly autoCompactThreshold?: number | undefined;
-        readonly maxTokens?: number | null | undefined;
-      }
-    | null
-    | undefined;
-  readonly lastCompletedAtMs: number | null;
-  readonly nowMs: number;
-  readonly moment: "send" | "turn-end";
-}): boolean {
-  const { settings, thread, latestUsage } = input;
-  const claudeInstance = Object.hasOwn(settings.providerInstances, thread.providerInstanceId)
-    ? settings.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
-    : thread.providerInstanceId === "claudeAgent";
-  const listed = compressLineageListed(thread.lineage);
-  if (!settings.autoCompress || !claudeInstance || !listed || latestUsage == null) return false;
-  if (input.moment === "send")
-    return (
-      input.lastCompletedAtMs !== null &&
-      input.nowMs - input.lastCompletedAtMs >= settings.compressIdleMinutes * 60_000 &&
-      latestUsage.usedTokens >= COMPACTION_SUGGESTION_MIN_TOKENS
-    );
-  const compactAt = claudeAutoCompactAt(latestUsage);
-  return (
-    compactAt !== undefined && latestUsage.usedTokens >= AUTO_COMPRESS_THRESHOLD_RATIO * compactAt
   );
 }
 

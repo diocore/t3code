@@ -38,7 +38,6 @@ export function useThreadCompress(input: {
       environmentId: input.environmentId,
       input: {
         threadId,
-        trigger: "manual",
         creationSource: "mobile",
         ...(focus === "" ? {} : { focus }),
       },

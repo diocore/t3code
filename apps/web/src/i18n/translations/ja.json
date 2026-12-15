@@ -2560,7 +2560,6 @@
   "4605c6c6f05a9964": "A fork or merge is still being applied to this thread; send a message first.",
   "78caa8bc3766101d": "/compress is available only on Claude threads.",
   "59438d9ebef818bc": "There is nothing to compress since the last fresh session.",
-  "3a7d5ada718da53d": "This thread does not need compressing yet.",
   "68fff156447bc85c": "This compress can no longer be undone.",
   "94bf1f38fc8b649e": [["host"], " は 60 秒以内にメッセージを確認しませんでした。"],
   "43f8b64a91308514": "Git URL",
@@ -17960,19 +17959,6 @@
   "0f2f621b14cb9594": "展開",
   "ac6e0ccffc526b89": "リンクされたプルリクエストがあれば最初に開きます。ない場合は、3 ファイル以上または 50 行以上の編集で変更パネルを開きます。",
   "04f0afcb696860e0": "自動で開くパネルをデフォルトにリセット",
-  "186569316429f7dc": [
-    "For long Claude threads, Haiku keeps a rolling summary in the background, and a thread idle for ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minute"],
-        "other": [["minutes"], " minutes"]
-      }
-    ],
-    " is compressed into a fresh session. Replaces idle compaction on Claude."
-  ],
-  "43df2de32bcc17bc": "Auto-compress (alpha)",
   "d0f59e3bd18a620a": "200,000 トークンを超えるアイドル状態の Claude スレッドを圧縮するタイミングです。戻ってきた後、プロンプトキャッシュの有効期限の直前、またはしない、から選びます。Claude プロバイダーごとに上書きできます。",
   "c4187917b1a58a7f": "「アイドル状態のスレッドを圧縮」をデフォルトにリセット",
   "e4ca6af30278cfd4": "新しいプロジェクト",
@@ -19869,7 +19855,6 @@
   "4ee4305040332225": "テスト 音声 モデル 文字起こし 認識 test voice",
   "6038bf222888a552": "サイドバー 非アクティブ 日数 アクティビティなし 自動 inactivity",
   "94f4f71d712505e4": "Claude コンテキスト 圧縮 アイドル キャッシュ トークン 使用量 要約 再開 compaction",
-  "7d80cab4b757e906": "claude haiku rolling summary compress fresh session idle compaction",
   "3792d438dd71b999": "プルリクエスト マージ クローズ 自動 サイドバー pull request",
   "6481013eafb34fdb": "プルリクエスト 非アクティブ 自動対応済み マージ クローズ サイドバー auto-settle",
   "f1c5283ef348ebb4": "スレッド タイムアウト アクティビティ サイドバー timeout",

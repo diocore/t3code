@@ -43,7 +43,7 @@ export function useThreadCompress(environmentId: EnvironmentId | null) {
     const focus = options.focus?.trim() ?? "";
     const result = await compress({
       environmentId,
-      input: { threadId, trigger: "manual", ...(focus === "" ? {} : { focus }) },
+      input: { threadId, ...(focus === "" ? {} : { focus }) },
     });
     if (result._tag === "Success") return true;
     if (isAtomCommandInterrupted(result)) return false;
@@ -70,13 +70,6 @@ export function useThreadCompress(environmentId: EnvironmentId | null) {
     return false;
   };
 
-  /** Starts an automatic compress ahead of a send; any refusal leaves the send unchanged. */
-  const compressBeforeSend = async (threadId: ThreadId): Promise<boolean> => {
-    if (!canCompress || environmentId === null) return false;
-    const result = await compress({ environmentId, input: { threadId, trigger: "automatic" } });
-    return result._tag === "Success";
-  };
-
   const undoThreadCompress = async (threadId: ThreadId) => {
     if (!canCompress || environmentId === null) return;
     const result = await undo({ environmentId, input: { threadId } });
@@ -91,5 +84,5 @@ export function useThreadCompress(environmentId: EnvironmentId | null) {
     );
   };
 
-  return { canCompress, compressThread, compressBeforeSend, undoThreadCompress };
+  return { canCompress, compressThread, undoThreadCompress };
 }

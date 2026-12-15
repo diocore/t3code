@@ -5,10 +5,7 @@ import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  compactBeforeSendTokens,
-  compressBeforeSend as autoCompressBeforeSend,
-} from "@t3tools/client-runtime/state/context-window";
+import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { compressLineageListed, compressUndoTarget } from "@t3tools/shared/claudeCompaction";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
@@ -948,21 +945,6 @@ export function useThreadComposerState(input: {
       followUpDispatchMode === null &&
       appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
-    const compressBeforeSend =
-      !freshContext &&
-      !compactBeforeSend &&
-      followUpDispatchMode === null &&
-      compressAvailable &&
-      selectedThreadProjection !== null &&
-      serverConfig != null &&
-      autoCompressBeforeSend({
-        projection: selectedThreadProjection.projection,
-        settings: serverConfig.settings,
-        text,
-        threadIdle:
-          !activeThreadBusy && !runlessWorkActive && selectedThreadQueuedMessages.length === 0,
-        now: metadata.createdAt,
-      });
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
@@ -982,11 +964,9 @@ export function useThreadComposerState(input: {
       ),
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
-        : compressBeforeSend
-          ? { compressBeforeSend, dispatchMode: "queue" as const }
-          : followUpDispatchMode === null
-            ? {}
-            : { dispatchMode: followUpDispatchMode }),
+        : followUpDispatchMode === null
+          ? {}
+          : { dispatchMode: followUpDispatchMode }),
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });

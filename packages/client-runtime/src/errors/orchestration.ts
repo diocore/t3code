@@ -36,7 +36,6 @@ const COMPRESS_REFUSAL_MESSAGES = {
   ),
   unsupported: msg("/compress is available only on Claude threads."),
   "nothing-to-compress": msg("There is nothing to compress since the last fresh session."),
-  "not-due": msg("This thread does not need compressing yet."),
   "not-undoable": msg("This compress can no longer be undone."),
 } satisfies Record<OrchestrationV2CompressRefusal, string>;
 

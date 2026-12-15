@@ -70,7 +70,6 @@ export interface Scenario {
   readonly threadId: ThreadId;
   readonly modelSelection?: ModelSelection;
   readonly summarize?: Summarize;
-  readonly autoCompress?: boolean;
   readonly backgroundWork?: boolean;
   readonly responseByRunOrdinal?: Readonly<Record<number, string>>;
   readonly tokenUsageByRunOrdinal?: Readonly<
@@ -215,7 +214,6 @@ export const runScenario = <A, E>(
           layerRegistry,
           {
             runEffectWorker: false,
-            serverSettings: { autoCompress: scenario.autoCompress ?? false },
             textGeneration: { generateContextSummary: summarize },
           },
         ),

@@ -3406,7 +3406,6 @@
   "4605c6c6f05a9964": "A fork or merge is still being applied to this thread; send a message first.",
   "78caa8bc3766101d": "/compress is available only on Claude threads.",
   "59438d9ebef818bc": "There is nothing to compress since the last fresh session.",
-  "3a7d5ada718da53d": "This thread does not need compressing yet.",
   "68fff156447bc85c": "This compress can no longer be undone.",
   "94bf1f38fc8b649e": [["host"], " не подтвердил сообщение в течение 60 секунд."],
   "43f8b64a91308514": "URL Git",
@@ -20081,19 +20080,6 @@
   "0f2f621b14cb9594": "Развёрнуты",
   "ac6e0ccffc526b89": "Сначала открывать привязанные пул-реквесты. Иначе открывать «Изменения» при правках не менее 3 файлов или 50 строк.",
   "04f0afcb696860e0": "Сбросить заблаговременные панели к значению по умолчанию",
-  "186569316429f7dc": [
-    "For long Claude threads, Haiku keeps a rolling summary in the background, and a thread idle for ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minute"],
-        "other": [["minutes"], " minutes"]
-      }
-    ],
-    " is compressed into a fresh session. Replaces idle compaction on Claude."
-  ],
-  "43df2de32bcc17bc": "Auto-compress (alpha)",
   "d0f59e3bd18a620a": "Когда сжимать неактивный тред Claude больше 200 000 токенов: после вашего возвращения, перед самым истечением его кеша промптов или никогда. Каждый провайдер Claude может это переопределить.",
   "c4187917b1a58a7f": "Сбросить сжатие простаивающих тредов к значению по умолчанию",
   "e4ca6af30278cfd4": "Новые проекты",
@@ -22066,7 +22052,6 @@
   "4ee4305040332225": "проверка голос речь модель расшифровка распознавание",
   "6038bf222888a552": "боковая панель бездействие дни нет активности автоматически",
   "94f4f71d712505e4": "claude контекст сжатие простой кеш токены использование сводка возобновить",
-  "7d80cab4b757e906": "claude haiku rolling summary compress fresh session idle compaction",
   "3792d438dd71b999": "пул-реквест слияние закрыт автоматически боковая панель",
   "6481013eafb34fdb": "пул-реквест бездействие авторазбор слияние закрытие боковая панель",
   "f1c5283ef348ebb4": "тред тайм-аут активность боковая панель",

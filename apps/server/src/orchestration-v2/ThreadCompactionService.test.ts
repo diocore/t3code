@@ -2,9 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   CommandId,
-  EventId,
   MessageId,
-  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
   ProviderThreadId,
   RunId,
@@ -13,19 +11,13 @@ import {
 } from "@t3tools/contracts";
 import { estimateTextTokens } from "@t3tools/provider-core/server/handoffBudget";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import * as Tracer from "effect/Tracer";
-
-import * as ServerSettings from "../serverSettings.ts";
 
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -373,12 +365,11 @@ describe("ThreadCompactionService", () => {
     const refusal = <E>(
       scenario: Scenario,
       prepare: (context: ScenarioContext) => Effect.Effect<unknown, E>,
-      options: ThreadCompactionService.CompressOptions = {},
     ) =>
       runScenario(scenario, (context) =>
         Effect.gen(function* () {
           yield* prepare(context);
-          return yield* Effect.flip(context.compaction.compress(scenario.threadId, options));
+          return yield* Effect.flip(context.compaction.compress(scenario.threadId));
         }),
       );
 
@@ -462,58 +453,7 @@ describe("ThreadCompactionService", () => {
         }),
       ),
     );
-
-    it.live("an automatic compress that is not due", () =>
-      refusal(
-        { name: "not-due", threadId: ThreadId.make("thread:compress-not-due"), autoCompress: true },
-        (context) =>
-          Effect.gen(function* () {
-            yield* context.send("first");
-            yield* context.settle();
-          }),
-        { trigger: "automatic" },
-      ).pipe(
-        Effect.map((error) => {
-          assert.equal(error.reason, "not-due");
-        }),
-      ),
-    );
   });
-
-  it.live(
-    "compresses at turn end past 70% of Claude's compaction point, with a warning failure",
-    () =>
-      runScenario(
-        {
-          name: "turn-end",
-          threadId: ThreadId.make("thread:compress-turn-end"),
-          autoCompress: true,
-          tokenUsageByRunOrdinal: { 1: { usedTokens: 150_000, maxTokens: 200_000 } },
-          summarize: () =>
-            Effect.fail(
-              new TextGenerationError({ operation: "generateContextSummary", detail: "down" }),
-            ),
-        },
-        (context) =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              yield* context.compaction.start();
-              yield* context.send("first");
-              yield* context.settle();
-              const compressRun = yield* context.waitUntil((current) =>
-                current.runs.some((run) => run.compress === true),
-              );
-              const run = compressRun.runs.find((candidate) => candidate.compress === true)!;
-              const message = compressRun.messages.find((entry) => entry.id === run.userMessageId);
-              assert.deepInclude(message, { createdBy: "agent", creationSource: "server" });
-              const after = yield* context.settle();
-              const notice = after.turnItems.find((item) => item.type === "system_notice");
-              assert.deepInclude(notice, { level: "warning" });
-              assert.isFalse(after.messages.some((entry) => entry.text.trim() === "/compact"));
-            }),
-          ),
-      ).pipe(Effect.scoped),
-  );
 });
 
 describe("ThreadCompactionService with a scripted orchestrator", () => {
@@ -522,28 +462,12 @@ describe("ThreadCompactionService with a scripted orchestrator", () => {
   const providerThreadId = ProviderThreadId.make("provider-thread:compress-scripted");
 
   const scripted = (input: {
-    readonly autoCompress: boolean;
-    readonly usedTokens: number;
     readonly preparing?: Ref.Ref<boolean>;
     readonly failDispatch?: boolean;
   }) =>
     Effect.gen(function* () {
-      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-      const checked = yield* Queue.unbounded<void>();
       const dispatched: Array<string> = [];
       const warnings: Array<unknown> = [];
-      const tracer = Tracer.make({
-        span(options) {
-          const span = new Tracer.NativeSpan(options);
-          const end = span.end.bind(span);
-          span.end = (...args) => {
-            end(...args);
-            if (span.name === "ThreadCompactionService.compressAtTurnEnd")
-              Queue.offerUnsafe(checked, undefined);
-          };
-          return span;
-        },
-      });
       const preparing = input.preparing ?? (yield* Ref.make(true));
       const records = Effect.gen(function* () {
         return {
@@ -559,16 +483,7 @@ describe("ThreadCompactionService with a scripted orchestrator", () => {
             },
           ],
           messages: [],
-          providerTurns: [
-            {
-              providerThreadId,
-              tokenUsage: {
-                usedTokens: input.usedTokens,
-                maxTokens: 200_000,
-                updatedAt: "2026-11-26T10:00:00.000Z",
-              },
-            },
-          ],
+          providerTurns: [],
         } as never;
       });
       const context = yield* Layer.build(
@@ -576,7 +491,6 @@ describe("ThreadCompactionService with a scripted orchestrator", () => {
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(Orchestrator.OrchestratorV2)({
-                streamDomainEvents: Stream.fromQueue(events),
                 dispatch: (command) =>
                   Effect.suspend(() => {
                     dispatched.push(command.type);
@@ -609,7 +523,6 @@ describe("ThreadCompactionService with a scripted orchestrator", () => {
                   } as never),
                 getThreadRecords: () => records,
               }),
-              ServerSettings.layerTest({ autoCompress: input.autoCompress }),
               Layer.mock(RollingSummaryService.RollingSummaryService)({
                 compressSnapshot: (id) =>
                   Effect.fail(
@@ -633,50 +546,18 @@ describe("ThreadCompactionService with a scripted orchestrator", () => {
         ),
       );
       const service = Context.get(context, ThreadCompactionService.ThreadCompactionService);
-      yield* service.start().pipe(Effect.withTracer(tracer));
-      const completed: OrchestrationV2DomainEvent = {
-        id: EventId.make("event:compress-scripted"),
-        type: "run.updated",
-        threadId,
-        runId: RunId.make("run:completed"),
-        occurredAt: DateTime.makeUnsafe(0),
-        payload: { id: RunId.make("run:completed"), status: "completed" } as never,
-      };
       return {
         service,
         dispatched,
         warnings,
         preparing,
-        completeTurn: Queue.offer(events, completed).pipe(Effect.andThen(Queue.take(checked))),
       };
     });
-
-  it.effect.each([
-    {
-      name: "below 70% of the compaction point",
-      autoCompress: true,
-      usedTokens: 100_000,
-      starts: 0,
-    },
-    { name: "with auto-compress off", autoCompress: false, usedTokens: 150_000, starts: 0 },
-    { name: "at 70% of the compaction point", autoCompress: true, usedTokens: 150_000, starts: 1 },
-  ])("turn end $name starts $starts compress runs", ({ autoCompress, usedTokens, starts }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const test = yield* scripted({ autoCompress, usedTokens });
-        yield* test.completeTurn;
-        assert.lengthOf(
-          test.dispatched.filter((type) => type === "thread.compress.start"),
-          starts,
-        );
-      }),
-    ),
-  );
 
   it.effect("failure keeps retrying the fail command while the run holds the queue", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const test = yield* scripted({ autoCompress: false, usedTokens: 0, failDispatch: true });
+        const test = yield* scripted({ failDispatch: true });
         const running = yield* test.service
           .executeCompress({ threadId, runId })
           .pipe(Effect.forkChild);

@@ -2840,7 +2840,6 @@
   "4605c6c6f05a9964": "A fork or merge is still being applied to this thread; send a message first.",
   "78caa8bc3766101d": "/compress is available only on Claude threads.",
   "59438d9ebef818bc": "There is nothing to compress since the last fresh session.",
-  "3a7d5ada718da53d": "This thread does not need compressing yet.",
   "68fff156447bc85c": "This compress can no longer be undone.",
   "94bf1f38fc8b649e": [["host"], " bekräftade inte meddelandet inom 60 sekunder."],
   "43f8b64a91308514": "Git-URL",
@@ -18710,19 +18709,6 @@
   "0f2f621b14cb9594": "Utfällda",
   "ac6e0ccffc526b89": "Öppna länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
   "04f0afcb696860e0": "Återställ proaktiva paneler till standard",
-  "186569316429f7dc": [
-    "For long Claude threads, Haiku keeps a rolling summary in the background, and a thread idle for ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minute"],
-        "other": [["minutes"], " minutes"]
-      }
-    ],
-    " is compressed into a fresh session. Replaces idle compaction on Claude."
-  ],
-  "43df2de32bcc17bc": "Auto-compress (alpha)",
   "d0f59e3bd18a620a": "När en inaktiv Claude-tråd på över 200 000 token ska komprimeras: när du kommer tillbaka, precis innan dess promptcache går ut, eller aldrig. Varje Claude-leverantör kan åsidosätta detta.",
   "c4187917b1a58a7f": "Återställ komprimering av inaktiva trådar till standard",
   "e4ca6af30278cfd4": "Nya projekt",
@@ -20632,7 +20618,6 @@
   "4ee4305040332225": "testa röst tal modell transkribering igenkänning",
   "6038bf222888a552": "sidofält inaktivitet dagar ingen aktivitet automatiskt",
   "94f4f71d712505e4": "claude kontext komprimering inaktiv cache token användning sammanfattning återuppta",
-  "7d80cab4b757e906": "claude haiku rolling summary compress fresh session idle compaction",
   "3792d438dd71b999": "pull request merge stängd automatiskt sidofält",
   "6481013eafb34fdb": "pull request inaktivitet markera som klar automatiskt merge stäng sidofält",
   "f1c5283ef348ebb4": "tråd tidsgräns aktivitet sidofält",

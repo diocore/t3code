@@ -2491,7 +2491,6 @@
   "4605c6c6f05a9964": "A fork or merge is still being applied to this thread; send a message first.",
   "78caa8bc3766101d": "/compress is available only on Claude threads.",
   "59438d9ebef818bc": "There is nothing to compress since the last fresh session.",
-  "3a7d5ada718da53d": "This thread does not need compressing yet.",
   "68fff156447bc85c": "This compress can no longer be undone.",
   "94bf1f38fc8b649e": [["host"], "이(가) 60초 안에 메시지를 확인하지 않았습니다."],
   "43f8b64a91308514": "Git URL",
@@ -17854,19 +17853,6 @@
   "0f2f621b14cb9594": "펼침",
   "ac6e0ccffc526b89": "연결된 풀 리퀘스트를 먼저 엽니다. 없으면 3개 이상의 파일 또는 50줄 이상이 편집되었을 때 변경 사항을 엽니다.",
   "04f0afcb696860e0": "패널 미리 열기 기본값으로 재설정",
-  "186569316429f7dc": [
-    "For long Claude threads, Haiku keeps a rolling summary in the background, and a thread idle for ",
-    [
-      "minutes",
-      "plural",
-      {
-        "one": [["minutes"], " minute"],
-        "other": [["minutes"], " minutes"]
-      }
-    ],
-    " is compressed into a fresh session. Replaces idle compaction on Claude."
-  ],
-  "43df2de32bcc17bc": "Auto-compress (alpha)",
   "d0f59e3bd18a620a": "200,000 토큰이 넘는 유휴 Claude 스레드를 압축할 시점입니다. 돌아온 뒤, 프롬프트 캐시가 만료되기 직전, 또는 압축 안 함 중에서 선택합니다. 각 Claude 제공자에서 재정의할 수 있습니다.",
   "c4187917b1a58a7f": "유휴 스레드 압축 기본값으로 재설정",
   "e4ca6af30278cfd4": "새 프로젝트",
@@ -19738,7 +19724,6 @@
   "4ee4305040332225": "음성 모델 테스트 받아쓰기 인식",
   "6038bf222888a552": "사이드바 비활성 일 활동 없음 자동",
   "94f4f71d712505e4": "Claude 컨텍스트 압축 유휴 캐시 토큰 사용량 요약 재개",
-  "7d80cab4b757e906": "claude haiku rolling summary compress fresh session idle compaction",
   "3792d438dd71b999": "풀 리퀘스트 병합 닫힘 자동 사이드바",
   "6481013eafb34fdb": "풀 리퀘스트 비활성 자동 정리 병합 닫기 사이드바",
   "f1c5283ef348ebb4": "스레드 시간 제한 활동 사이드바",

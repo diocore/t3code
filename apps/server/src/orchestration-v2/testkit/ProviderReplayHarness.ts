@@ -309,8 +309,6 @@ export function layerWithRegistry<Error>(
     readonly providerInstances?: Partial<
       ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]
     >;
-    /** Server settings over the harness defaults, such as `autoCompress`. */
-    readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
     /** The rolling summary's model calls, for /compress. */
     readonly textGeneration?: Partial<TextGeneration.TextGeneration["Service"]>;
   } = {},
@@ -365,7 +363,6 @@ export function layerWithRegistry<Error>(
       ServerSettings.layerTest(
         {
           responseStreamingMode: "turn",
-          ...options.serverSettings,
           ...(options.continueThreadsAfterServerUpdate === undefined
             ? {}
             : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),

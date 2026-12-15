@@ -1,9 +1,7 @@
 import {
-  isListedThreadLineage,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-  resolveProjectProviderInstanceEnabled,
   type ServerSettings,
   type ServerSettingsError,
   type TextGenerationError,
@@ -15,9 +13,7 @@ import {
 } from "@t3tools/provider-core/server/contextSummary";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -49,10 +45,6 @@ import {
   renderedChars,
 } from "./rollingSummaryChunks.ts";
 
-// Below this a cold re-read is cheap, so a summary is not worth its quota yet.
-const MIN_CONTEXT_TOKENS = 80_000;
-const BACKGROUND_CHUNK_TOKENS = 30_000;
-
 export class RollingSummaryBudgetError extends Schema.TaggedError<RollingSummaryBudgetError>()(
   "RollingSummaryBudgetError",
   {
@@ -76,44 +68,6 @@ type SummaryRecords = Pick<
   OrchestrationV2ThreadProjection,
   "thread" | "runs" | "turnItems" | "providerThreads" | "providerTurns"
 >;
-
-/** Whether background summarizing applies to this thread at all, before reading its history. */
-function backgroundSummaryEnabled(
-  settings: ServerSettings,
-  thread: OrchestrationV2AppThread,
-  nowMs: number,
-): boolean {
-  const claudeInstance = Object.hasOwn(settings.providerInstances, thread.providerInstanceId)
-    ? settings.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
-    : thread.providerInstanceId === "claudeAgent";
-  if (
-    !claudeInstance ||
-    !settings.autoCompress ||
-    !resolveProjectProviderInstanceEnabled(settings, thread.projectId, thread.providerInstanceId)
-  )
-    return false;
-  if (thread.deletedAt !== null || thread.archivedAt !== null) return false;
-  if (thread.settledAt !== null || thread.settledOverride === "settled") return false;
-  if (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
-    return false;
-  return isListedThreadLineage(thread.lineage);
-}
-
-/** Whether the live context is large enough for a summary to be worth its quota. */
-function contextLargeEnoughToSummarize({
-  thread,
-  providerThreads,
-  providerTurns,
-}: Pick<SummaryRecords, "thread" | "providerThreads" | "providerTurns">): boolean {
-  const providerThread = providerThreads.find(
-    (candidate) => candidate.id === thread.activeProviderThreadId,
-  );
-  const latestUsage = providerTurns
-    .filter((turn) => turn.providerThreadId === providerThread?.id && turn.tokenUsage !== undefined)
-    .map((turn) => turn.tokenUsage!)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
-  return (latestUsage?.usedTokens ?? 0) >= MIN_CONTEXT_TOKENS;
-}
 
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
@@ -176,14 +130,6 @@ export class RollingSummaryService extends Context.Service<
   RollingSummaryService,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
-    /** Summarizes every finished run not yet covered, then returns the current summary. */
-    readonly catchUp: (threadId: ThreadId) => Effect.Effect<
-      {
-        readonly summary: ContextSummarySections;
-        readonly toRunOrdinal: number;
-      } | null,
-      RollingSummaryError
-    >;
     /**
      * Summarizes the unsummarized runs only when they exceed `keepTailTokens`, then returns the
      * summary and the runs it does not cover, rendered.
@@ -369,40 +315,6 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const summarizeInBackground = Effect.fn("RollingSummaryService.summarizeInBackground")(
-    function* (threadId: ThreadId, minTokens: number) {
-      const settings = yield* serverSettings.getSettings;
-      const thread = yield* projections.findThread(threadId);
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      if (thread === null || !backgroundSummaryEnabled(settings, thread, nowMs)) return;
-      const context = yield* readContext(thread);
-      if (!contextLargeEnoughToSummarize(context)) return;
-      const records = yield* withTurnItems(context);
-      yield* summarizePending(threadId, { settings, records, minTokens });
-    },
-    (effect, threadId) =>
-      effect.pipe(
-        Effect.catch((cause) => Effect.logWarning("rolling summary skipped", { threadId, cause })),
-      ),
-  );
-
-  const catchUp: RollingSummaryService["Service"]["catchUp"] = Effect.fn(
-    "RollingSummaryService.catchUp",
-  )(function* (threadId) {
-    return yield* lane(threadId).withPermits(1)(
-      Effect.gen(function* () {
-        const settings = yield* serverSettings.getSettings;
-        const thread = yield* projections.getThread(threadId);
-        const records = yield* withTurnItems(yield* readContext(thread));
-        yield* summarizePending(threadId, { settings, records, minTokens: 0 });
-        return Option.match(yield* validLatest(threadId, records), {
-          onNone: () => null,
-          onSome: (row) => ({ summary: row.summary, toRunOrdinal: row.toRunOrdinal }),
-        });
-      }),
-    );
-  });
-
   const compressSnapshot: RollingSummaryService["Service"]["compressSnapshot"] = Effect.fn(
     "RollingSummaryService.compressSnapshot",
   )(function* (threadId, { keepTailTokens }) {
@@ -428,27 +340,6 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("RollingSummaryService.start")(function* () {
     const workers = yield* FiberSet.make();
-    // Keyed by thread: a newer completed run restarts the idle wait.
-    const idleTimers = yield* FiberMap.make<ThreadId>();
-    // The waiting request per thread, by its minimum size; one waiter re-checks for them all.
-    const queued = new Map<ThreadId, number>();
-
-    const requestSummary = (threadId: ThreadId, minTokens: number) =>
-      Effect.suspend(() => {
-        const waiting = queued.get(threadId);
-        queued.set(threadId, Math.min(waiting ?? Number.POSITIVE_INFINITY, minTokens));
-        if (waiting !== undefined) return Effect.void;
-        return FiberSet.run(
-          workers,
-          lane(threadId).withPermits(1)(
-            Effect.suspend(() => {
-              const requested = queued.get(threadId) ?? minTokens;
-              queued.delete(threadId);
-              return summarizeInBackground(threadId, requested);
-            }),
-          ),
-        ).pipe(Effect.asVoid);
-      });
 
     const onLane = (threadId: ThreadId, effect: Effect.Effect<void, RollingSummaryError>) =>
       FiberSet.run(
@@ -462,50 +353,26 @@ const make = Effect.gen(function* () {
           ),
       ).pipe(Effect.asVoid);
 
-    const armIdleTail = (threadId: ThreadId) =>
-      serverSettings.getSettings.pipe(
-        Effect.flatMap((settings) =>
-          FiberMap.run(
-            idleTimers,
-            threadId,
-            // Hands off to the summarizer, so restarting this wait never cancels a summary.
-            Effect.sleep(Duration.minutes(settings.compressIdleMinutes)).pipe(
-              Effect.andThen(requestSummary(threadId, 0)),
-            ),
-          ),
-        ),
-        Effect.asVoid,
-        Effect.catch((cause) => Effect.logWarning("rolling summary idle wait skipped", { cause })),
-      );
-
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        if (event.type === "run.updated" && event.payload.status === "completed")
-          return armIdleTail(event.threadId).pipe(
-            Effect.andThen(requestSummary(event.threadId, BACKGROUND_CHUNK_TOKENS)),
-          );
         if (event.type === "run.updated" && event.payload.status === "rolled_back")
           return onLane(
             event.threadId,
             repository.invalidateFrom(event.threadId, event.payload.ordinal),
           );
         if (event.type === "thread.deleted")
-          return FiberMap.remove(idleTimers, event.threadId).pipe(
-            Effect.andThen(
-              onLane(
-                event.threadId,
-                repository
-                  .deleteThread(event.threadId)
-                  .pipe(Effect.ensuring(Effect.sync(() => lanes.delete(event.threadId)))),
-              ),
-            ),
+          return onLane(
+            event.threadId,
+            repository
+              .deleteThread(event.threadId)
+              .pipe(Effect.ensuring(Effect.sync(() => lanes.delete(event.threadId)))),
           );
         return Effect.void;
       }),
     );
   });
 
-  return RollingSummaryService.of({ start, catchUp, compressSnapshot });
+  return RollingSummaryService.of({ start, compressSnapshot });
 });
 
 export const layer = Layer.effect(RollingSummaryService, make);

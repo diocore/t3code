@@ -3998,7 +3998,6 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     messageId: MessageId,
     focus: Schema.optional(Schema.String),
-    trigger: Schema.Literals(["manual", "automatic"]),
     createdBy: OrchestrationV2Actor,
     creationSource: OrchestrationV2CreationSource,
   }),
@@ -4813,8 +4812,6 @@ export const OrchestrationV2CompressThreadInput = Schema.Struct({
   threadId: ThreadId,
   /** What the summary must keep; the composer's text after `/compress`. */
   focus: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(2_000))),
-  /** `automatic`: the client's idle-before-send trigger; the server re-checks that it is due. */
-  trigger: Schema.optionalKey(Schema.Literals(["manual", "automatic"])),
   creationSource: Schema.optionalKey(OrchestrationV2CreationSource),
 });
 export type OrchestrationV2CompressThreadInput = typeof OrchestrationV2CompressThreadInput.Type;
@@ -4843,7 +4840,6 @@ export const OrchestrationV2CompressRefusal = Schema.Literals([
   "transfer-pending",
   "unsupported",
   "nothing-to-compress",
-  "not-due",
   "not-undoable",
 ]);
 export type OrchestrationV2CompressRefusal = typeof OrchestrationV2CompressRefusal.Type;
@@ -4856,7 +4852,6 @@ const COMPRESS_REFUSAL_MESSAGES: Record<OrchestrationV2CompressRefusal, string> 
     "A fork or merge is still being applied to this thread; send a message first.",
   unsupported: "/compress is available only on Claude threads.",
   "nothing-to-compress": "There is nothing to compress since the last fresh session.",
-  "not-due": "This thread does not need compressing yet.",
   "not-undoable": "This compress can no longer be undone.",
 };
 

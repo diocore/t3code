@@ -125,9 +125,7 @@ it("runs /compress with its focus on a Claude thread instead of sending it", asy
   await userEvent.keyboard("{Enter}");
 
   await vi.waitFor(() =>
-    expect(compress.calls).toEqual([
-      { threadId: thread.id, trigger: "manual", focus: "keep the API notes" },
-    ]),
+    expect(compress.calls).toEqual([{ threadId: thread.id, focus: "keep the API notes" }]),
   );
   expect(sentTexts()).toEqual([]);
 });

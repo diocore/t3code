@@ -393,7 +393,6 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
-  compressBeforeSend,
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
   latestProviderTurnTokenUsage,
@@ -2924,9 +2923,6 @@ export default function ChatView(props: ChatViewProps) {
         })
       : Promise.resolve(false);
   const compressThreadContextStable = useStableCallback(compressThreadContext);
-  const compressBeforeSendStable = useStableCallback(() =>
-    activeThread ? threadCompress.compressBeforeSend(activeThread.id) : Promise.resolve(false),
-  );
   const compressUndoRunId =
     threadCompress.canCompress && serverProjection !== null
       ? compressUndoTarget(serverProjection)
@@ -2934,18 +2930,6 @@ export default function ChatView(props: ChatViewProps) {
   const undoCompressStable = useStableCallback(() => {
     if (activeThread) void threadCompress.undoThreadCompress(activeThread.id);
   });
-  const autoCompressDueBeforeSend = (text: string, now: string) =>
-    compressCommandAvailable &&
-    serverProjection !== null &&
-    !freshSessionPending &&
-    compressBeforeSend({
-      projection: serverProjection,
-      settings,
-      text,
-      threadIdle: !isWorking && serverProjection.runs.every((run) => run.status !== "queued"),
-      now,
-    });
-  const autoCompressDueBeforeSendStable = useStableCallback(autoCompressDueBeforeSend);
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const composerSendHeld = useComposerSendHeld(composerDraftTargetKey);
   const cancelHeldSendStable = useStableCallback(() => {
@@ -3438,8 +3422,6 @@ export default function ChatView(props: ChatViewProps) {
     freshSessionAvailable: freshSessionCommandAvailable,
     compressCommandAvailable,
     compressThread: compressThreadContextStable,
-    autoCompressDueBeforeSend: autoCompressDueBeforeSendStable,
-    compressBeforeSend: compressBeforeSendStable,
     resumeCompactionTokens,
     showPlanFollowUpPrompt,
     usageLimitsKey,

@@ -281,9 +281,6 @@ interface ComposerSendInput {
   /** `/compress` runs T3's compress on this thread instead of going to the provider. */
   readonly compressCommandAvailable: boolean;
   readonly compressThread: (focus: string) => Promise<boolean>;
-  readonly autoCompressDueBeforeSend: (text: string, now: string) => boolean;
-  /** Resolves true when the automatic compress started, so the message queues behind it. */
-  readonly compressBeforeSend: () => Promise<boolean>;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -388,8 +385,6 @@ export function useComposerSend(input: ComposerSendInput) {
     freshSessionAvailable,
     compressCommandAvailable,
     compressThread,
-    autoCompressDueBeforeSend,
-    compressBeforeSend,
     resumeCompactionTokens,
     usageLimitsKey,
     usageLimitsOffered,
@@ -1189,10 +1184,6 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
-    const autoCompressThenSend =
-      freshArm === undefined &&
-      dispatchMode === "auto" &&
-      autoCompressDueBeforeSend(messageTextForSend, new Date().toISOString());
     // Until Git status loads the folder counts as a repository, which would refuse a plain
     // folder's worktree send for want of a base branch, so ask once before deciding.
     let projectIsGitRepo = knownIsGitRepo ?? true;
@@ -1249,7 +1240,6 @@ export function useComposerSend(input: ComposerSendInput) {
       phase,
       dispatchMode,
       freshContext: freshArm !== undefined,
-      compressBeforeSend: autoCompressThenSend,
     });
     if (missingWorktreeBaseBranch) {
       setThreadError(
@@ -1733,9 +1723,6 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure === null && turnAttachmentsResult._tag === "Failure") {
       failure = turnAttachmentsResult;
     }
-
-    // A refused automatic compress (no longer due, busy) leaves the queued message to start as is.
-    if (failure === null && autoCompressThenSend) await compressBeforeSend();
 
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({

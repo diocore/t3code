@@ -28,7 +28,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 ### Compress into a fresh session
 
-Send `/compress` in an idle Claude thread (optionally with a focus note, e.g. `/compress keep the API decisions`) or run **Compress context** from the command palette to continue in a fresh session seeded with a summary plus recent turns. Click **Show summary** to inspect it, or **Undo** before your next message to return to the prior session. **Auto-compress (alpha)** in **Settings → Providers → Advanced** keeps the summary updated in the background and compresses automatically near Claude's compaction threshold or after idle periods.
+Send `/compress` in an idle Claude thread (optionally with a focus note, e.g. `/compress keep the API decisions`) or run **Compress context** from the command palette to continue in a fresh session seeded with a summary plus recent turns. Click **Show summary** to inspect it, or **Undo** before your next message to return to the prior session.
 
 ## Steering, usage limits, and tasks
 
