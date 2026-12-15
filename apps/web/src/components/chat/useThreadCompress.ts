@@ -1,10 +1,9 @@
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import {
   compressRefusalMessage,
   compressRefusalReason,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
@@ -19,6 +18,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 
 /** T3's `/compress` and its Undo, for an environment that serves them. */
 export function useThreadCompress(environmentId: EnvironmentId | null) {
+  const m = useMessages();
   const compress = useAtomCommand(orchestrationEnvironment.compressThread, {
     reportFailure: false,
   });

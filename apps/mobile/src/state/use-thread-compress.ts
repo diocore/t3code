@@ -5,10 +5,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, useMessages } from "gt-react-native";
 
 import * as Dialog from "../components/ui/Dialog";
-import { m } from "../i18n/messages";
 import { orchestrationEnvironment } from "./orchestration";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -17,6 +16,7 @@ export function useThreadCompress(input: {
   readonly environmentId: EnvironmentId | null;
   readonly supported: boolean;
 }) {
+  const m = useMessages();
   const compress = useAtomCommand(orchestrationEnvironment.compressThread, {
     reportFailure: false,
   });

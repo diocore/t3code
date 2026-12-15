@@ -1,13 +1,17 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RunId,
+  type OrchestrationV2CompressThreadInput,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -21,13 +25,13 @@ import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
+  answerRpc,
   dispatchedCommands,
-  emitThreadEvent,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, render } from "../../test/render";
+import { render } from "../../test/render";
 
 // The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -38,11 +42,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 const CLAUDE = ProviderInstanceId.make("claudeAgent");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
@@ -125,16 +124,34 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   expect(messages()).toEqual([sent]);
 });
 
-it("drops the compact offer on a cold Claude thread while /clear is armed", async () => {
-  // At phone width, dismissing the fresh-session notice collapses the composer and hides the chip.
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await page.viewport(1280, 800);
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
-  // The first test's model pick stays on thread-claude's draft, so this one uses its own thread.
-  const thread = coldClaudeThread("thread-claude-cleared");
-  using _environment = installFakeEnvironment([thread], { providers: [CLAUDE_PROVIDER] });
+const CURSOR_PROVIDER = {
+  ...CODEX_PROVIDER,
+  instanceId: "cursor",
+  driver: "cursor",
+  models: [{ slug: "composer-2", name: "Composer 2", isCustom: false, capabilities: null }],
+  slashCommands: [{ name: "compress" }],
+};
+
+const THREADS = {
+  claude: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-4-6" },
+  codex: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  cursor: { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2" },
+} as const;
+
+async function openThread(provider: keyof typeof THREADS) {
+  const stack = new AsyncDisposableStack();
+  const thread = threadWithHistory(`thread-compress-${provider}`, 2, THREADS[provider]);
+  stack.use(
+    installFakeEnvironment([thread], {
+      acceptCommands: true,
+      providers: [CLAUDE_PROVIDER, CODEX_PROVIDER, CURSOR_PROVIDER],
+      settings: {
+        providerInstances: {
+          cursor: { driver: "cursor", enabled: true },
+        },
+      },
+    }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -143,53 +160,98 @@ it("drops the compact offer on a cold Claude thread while /clear is armed", asyn
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
-  const chip = page.getByRole("button", { name: "Compact 250k tokens of history before sending" });
-  const compactAndSend = page.getByRole("button", { name: "Compact and send" });
-  await expect.element(chip).toBeVisible();
-  await expect.element(compactAndSend).toBeVisible();
+  stack.use(
+    await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    }),
+  );
+  await expect.element(page.getByText(`Answer 1 for ${thread.id}.`)).toBeVisible();
+  return { thread, screen: stack.move() };
+}
 
+function recordCompressCalls() {
+  const calls: OrchestrationV2CompressThreadInput[] = [];
+  const answer = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.compressThread,
+    (input: { readonly threadId: OrchestrationV2CompressThreadInput["threadId"] }) => {
+      calls.push(input as OrchestrationV2CompressThreadInput);
+      return Effect.succeed({ runId: RunId.make("compress-run"), sequence: 1 });
+    },
+  );
+  return { calls, [Symbol.dispose]: () => answer[Symbol.dispose]() };
+}
+
+const sentTexts = () =>
+  dispatchedCommands().flatMap((command) =>
+    command.type === "message.dispatch" ? [command.text] : [],
+  );
+
+async function typeIntoComposer(text: string) {
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
-  await userEvent.type(editor, "/clear");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Your next message starts a fresh session")).toBeVisible();
-  await expect.element(chip).not.toBeInTheDocument();
-  await expect.element(compactAndSend).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
+  await userEvent.type(editor, text);
+}
 
-  await page.getByRole("button", { name: "Keep the current session" }).click();
-  await expect.element(chip).toBeVisible();
-  await expect.element(compactAndSend).toBeVisible();
+it("runs /compress with its focus on a Claude thread instead of sending it", async () => {
+  using compress = recordCompressCalls();
+  const { thread, screen } = await openThread("claude");
+  await using _screen = screen;
+
+  await typeIntoComposer("/compre");
+  await expect.element(page.getByText("/compress", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.type(page.getByTestId("composer-editor"), "ss keep the API notes");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(compress.calls).toEqual([{ threadId: thread.id, focus: "keep the API notes" }]),
+  );
+  expect(sentTexts()).toEqual([]);
 });
 
-it("/compact stays in the slash menu while a turn runs, since a typed command queues", async () => {
-  const history = threadWithHistory("compact-mid-turn", 2, {
-    instanceId: CLAUDE,
-    model: "claude-opus-4-6",
-  });
-  using _environment = installFakeEnvironment([history], { providers: [CLAUDE_PROVIDER] });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${history.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-  await expect.element(page.getByText(`Answer 1 for ${history.id}.`)).toBeVisible();
-  const compact = page.getByRole("option", { name: /^\/compact/ });
+it("sends /recap to Claude as typed", async () => {
+  using compress = recordCompressCalls();
+  const { screen } = await openThread("claude");
+  await using _screen = screen;
 
-  await userEvent.type(page.getByTestId("composer-editor"), "/compact");
-  await expect.element(compact).toBeVisible();
+  await typeIntoComposer("/recap");
+  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Enter}");
 
-  const running = { ...history.runs[1]!, status: "running" as const, completedAt: null };
-  await act(() => emitThreadEvent(history.id, { type: "run.updated", payload: running }));
-  await expect.element(page.getByRole("button", { name: "Steer message" })).toBeVisible();
-  await expect.element(compact).toBeVisible();
+  await vi.waitFor(() => expect(sentTexts()).toEqual(["/recap"]));
+  expect(compress.calls).toEqual([]);
+});
+
+it("sends /compress to Cursor as typed, and offers only Cursor's own command", async () => {
+  using compress = recordCompressCalls();
+  const { screen } = await openThread("cursor");
+  await using _screen = screen;
+
+  await typeIntoComposer("/compress");
+  await expect
+    .element(page.getByText("Continue in a fresh session seeded with a summary of this thread"))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.type(page.getByTestId("composer-editor"), " now");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(sentTexts()).toEqual(["/compress now"]));
+  expect(compress.calls).toEqual([]);
+});
+
+it("does not offer /compress on a Codex thread", async () => {
+  using compress = recordCompressCalls();
+  const { screen } = await openThread("codex");
+  await using _screen = screen;
+
+  await typeIntoComposer("/compress");
+  await expect
+    .element(page.getByText("Continue in a fresh session seeded with a summary of this thread"))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() => expect(sentTexts()).toEqual(["/compress"]));
+  expect(compress.calls).toEqual([]);
 });

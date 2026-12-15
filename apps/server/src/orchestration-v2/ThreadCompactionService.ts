@@ -178,6 +178,7 @@ const make = Effect.gen(function* () {
           Effect.flatMap((preparing) => (preparing ? Effect.fail(cause) : Effect.void)),
         ),
       ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the run must reach its terminal write; the retry ends once the run no longer holds the queue
       Effect.retry(
         Schedule.exponential("1 second").pipe(
           Schedule.modifyDelay(({ duration }) =>

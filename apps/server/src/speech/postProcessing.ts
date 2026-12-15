@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - on-demand native TTS worker subprocess and idle unload timer require Node child_process and timers.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- on-demand native TTS worker subprocess and idle unload timer require Node child_process and timers.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -408,7 +408,7 @@ export class SpeechPostProcessing extends Context.Service<
   }
 >()("t3/speech/postProcessing/SpeechPostProcessing") {}
 
-export const make = Effect.fn("SpeechPostProcessing.make")(function* (
+const make = Effect.fn("SpeechPostProcessing.make")(function* (
   customSynthesizeAudio?: SpeechAudioSynthesizer,
 ) {
   const settingsService = yield* ServerSettings.ServerSettingsService;

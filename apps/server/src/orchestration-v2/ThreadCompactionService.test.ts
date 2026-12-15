@@ -5,7 +5,6 @@ import {
   MessageId,
   type OrchestrationV2ThreadProjection,
   ProviderThreadId,
-  RunId,
   TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
@@ -16,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -30,8 +30,8 @@ import {
   runScenario,
   type Scenario,
   type ScenarioContext,
-} from "./testkit/CompressScenario.ts";
-import { CODEX_MODEL_SELECTION } from "./testkit/fixtures/shared.ts";
+} from "../../testkit/CompressScenario.ts";
+import { CODEX_MODEL_SELECTION } from "../../testkit/fixtures/shared.ts";
 
 describe("ThreadCompactionService", () => {
   it.live("starts a compress run without a provider turn or a boundary move", () =>
@@ -456,121 +456,102 @@ describe("ThreadCompactionService", () => {
   });
 });
 
-describe("ThreadCompactionService with a scripted orchestrator", () => {
-  const threadId = ThreadId.make("thread:compress-scripted");
-  const runId = RunId.make("run:compress-scripted");
-  const providerThreadId = ProviderThreadId.make("provider-thread:compress-scripted");
+describe("ThreadCompactionService when the fail command is rejected", () => {
+  const threadId = ThreadId.make("thread:compress-fail-rejected");
 
-  const scripted = (input: {
-    readonly preparing?: Ref.Ref<boolean>;
-    readonly failDispatch?: boolean;
-  }) =>
-    Effect.gen(function* () {
-      const dispatched: Array<string> = [];
-      const warnings: Array<unknown> = [];
-      const preparing = input.preparing ?? (yield* Ref.make(true));
-      const records = Effect.gen(function* () {
-        return {
-          runs: [
-            {
-              id: runId,
-              ordinal: 2,
-              status: (yield* Ref.get(preparing)) ? "preparing" : "cancelled",
-              compress: true,
-              startedAt: null,
-              completedAt: null,
-              userMessageId: MessageId.make("message:compress-scripted"),
-            },
-          ],
-          messages: [],
-          providerTurns: [],
-        } as never;
-      });
-      const context = yield* Layer.build(
-        ThreadCompactionService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.mock(Orchestrator.OrchestratorV2)({
-                dispatch: (command) =>
-                  Effect.suspend(() => {
-                    dispatched.push(command.type);
-                    return input.failDispatch === true
-                      ? Effect.fail(
-                          new Orchestrator.OrchestratorDispatchError({
-                            commandId: command.commandId,
-                            commandType: command.type,
-                          }),
-                        )
-                      : Effect.succeed({
-                          sequence: 1,
-                          storedEvents: [
-                            {
-                              sequence: 1,
-                              commandId: command.commandId,
-                              event: { type: "run.created", payload: { id: runId } },
-                            },
-                          ],
-                        } as never);
-                  }),
-              }),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getThread: () =>
-                  Effect.succeed({
-                    id: threadId,
-                    providerInstanceId: "claudeAgent",
-                    activeProviderThreadId: providerThreadId,
-                    lineage: { relationshipToParent: null },
-                  } as never),
-                getThreadRecords: () => records,
-              }),
-              Layer.mock(RollingSummaryService.RollingSummaryService)({
-                compressSnapshot: (id) =>
-                  Effect.fail(
-                    new RollingSummaryService.RollingSummaryBudgetError({
-                      threadId: id,
-                      priorSummaryChars: 1,
-                    }),
+  it.live("keeps retrying while the run holds the queue, and stops once it no longer does", () =>
+    firstTurnThenCompress(
+      {
+        name: "fail-rejected",
+        threadId,
+        summarize: () =>
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateContextSummary",
+              detail: "Claude usage limit reached.",
+            }),
+          ),
+      },
+      (context) =>
+        Effect.gen(function* () {
+          const rejections = yield* Queue.unbounded<void>();
+          const warnings: Array<unknown> = [];
+          const rejectingOrchestrator = Orchestrator.OrchestratorV2.of({
+            ...context.orchestrator,
+            dispatch: (command) =>
+              command.type === "thread.compress.fail"
+                ? Queue.offer(rejections, undefined).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new Orchestrator.OrchestratorDispatchError({
+                          commandId: command.commandId,
+                          commandType: command.type,
+                        }),
+                      ),
+                    ),
+                  )
+                : context.orchestrator.dispatch(command),
+          });
+          const built = yield* Layer.build(
+            Layer.fresh(ThreadCompactionService.layer).pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(Orchestrator.OrchestratorV2, rejectingOrchestrator),
+                  Layer.succeed(ProjectionStore.ProjectionStoreV2, context.projections),
+                  Layer.succeed(
+                    RollingSummaryService.RollingSummaryService,
+                    context.rollingSummary,
                   ),
-              }),
-              NodeCrypto.layer,
-              Logger.layer(
-                [
-                  Logger.make((entry) => {
-                    if (entry.logLevel === "Warn") warnings.push(entry.message);
-                  }),
-                ],
-                { mergeWithExisting: false },
+                  NodeCrypto.layerSecureRandom,
+                ),
               ),
             ),
-          ),
-        ),
-      );
-      const service = Context.get(context, ThreadCompactionService.ThreadCompactionService);
-      return {
-        service,
-        dispatched,
-        warnings,
-        preparing,
-      };
-    });
+          );
+          const { executeCompress } = Context.get(
+            built,
+            ThreadCompactionService.ThreadCompactionService,
+          );
 
-  it.effect("failure keeps retrying the fail command while the run holds the queue", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const test = yield* scripted({ failDispatch: true });
-        const running = yield* test.service
-          .executeCompress({ threadId, runId })
-          .pipe(Effect.forkChild);
-        yield* TestClock.adjust("1 second");
-        yield* TestClock.adjust("2 seconds");
-        yield* TestClock.adjust("4 seconds");
-        const attempts = test.dispatched.filter((type) => type === "thread.compress.fail").length;
-        assert.isAtLeast(attempts, 3);
-        yield* Ref.set(test.preparing, false);
-        yield* TestClock.adjust("30 seconds");
-        yield* Fiber.join(running);
-        assert.deepEqual(test.warnings, []);
-      }),
+          yield* Effect.gen(function* () {
+            const running = yield* executeCompress({
+              threadId,
+              runId: context.compressed.runId,
+            }).pipe(Effect.forkChild);
+            yield* Queue.take(rejections);
+            yield* TestClock.adjust("1 second");
+            yield* Queue.take(rejections);
+            yield* TestClock.adjust("2 seconds");
+            yield* Queue.take(rejections);
+            const holding = yield* context.projection();
+            assert.equal(
+              holding.runs.find((run) => run.id === context.compressed.runId)?.status,
+              "preparing",
+            );
+
+            yield* context.orchestrator.dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make("command:compress:fail-rejected:stop"),
+              threadId,
+            });
+            yield* TestClock.adjust("30 seconds");
+            yield* Fiber.join(running);
+            assert.deepEqual(warnings, []);
+          }).pipe(
+            Effect.provide(
+              Layer.merge(
+                TestClock.layer(),
+                Logger.layer(
+                  [
+                    Logger.make((entry) => {
+                      if (entry.logLevel === "Warn") warnings.push(entry.message);
+                    }),
+                  ],
+                  { mergeWithExisting: false },
+                ),
+              ),
+            ),
+          );
+        }).pipe(Effect.scoped),
     ),
   );
 });

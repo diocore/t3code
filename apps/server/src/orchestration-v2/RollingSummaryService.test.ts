@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EventId,
   MessageId,
   NodeId,
@@ -28,15 +27,20 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
+import * as Ref from "effect/Ref";
 
+import {
+  providerThreadUpdatedEvent,
+  runEvent as runEventFixture,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadContextSummaries from "../persistence/ThreadContextSummaries.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import * as Orchestrator from "./Orchestrator.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
+import * as EventSink from "./EventSink.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as RollingSummaryService from "./RollingSummaryService.ts";
 
 const threadId = ThreadId.make("summary-thread");
@@ -167,28 +171,54 @@ const sections = (goal: string) => ({
   unresolvedErrors: [],
 });
 
-const runUpdated = (run: Records["runs"][number]): OrchestrationV2DomainEvent => ({
-  id: EventId.make(`event-${run.id}-${run.status}`),
-  type: "run.updated",
-  threadId,
-  runId: run.id,
-  occurredAt: at,
-  payload: run,
-});
+const runEvent = (
+  run: Records["runs"][number],
+  type: "run.created" | "run.updated",
+  generation: number,
+) => runEventFixture(`event-${run.id}-${type}-${generation}`, type, run, at);
+
+const seedEvents = (data: Records, generation: number) => {
+  const runIds = new Set(data.runs.map((run) => run.id));
+  return [
+    ...(generation === 0
+      ? [
+          threadCreatedEvent("event-thread-created", data.thread),
+          ...data.providerThreads.map((providerThread) =>
+            providerThreadUpdatedEvent(
+              `event-provider-thread-${providerThread.id}`,
+              providerThread,
+            ),
+          ),
+        ]
+      : []),
+    ...data.runs.map((run) =>
+      runEvent(run, generation === 0 ? "run.created" : "run.updated", generation),
+    ),
+    ...data.turnItems
+      .filter((item) => item.runId !== null && runIds.has(item.runId))
+      .map((item) => turnItemUpdatedEvent(`event-item-${item.id}-${generation}`, item)),
+    ...data.providerTurns.map((providerTurn): OrchestrationV2DomainEvent => ({
+      id: EventId.make(`event-provider-turn-${providerTurn.id}-${generation}`),
+      type: "provider-turn.updated",
+      threadId: data.thread.id,
+      providerInstanceId: instanceId,
+      occurredAt: at,
+      payload: providerTurn,
+    })),
+  ];
+};
 
 const harness = Effect.fn("harness")(function* (input: {
   readonly data: Records;
+  readonly listensForEvents?: boolean;
   readonly summarize?: (
     request: ContextSummaryGenerationInput,
   ) => Effect.Effect<ContextSummaryGenerationResult, TextGenerationError>;
 }) {
-  const fixture = { data: input.data };
-  const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const repositoryWrites = yield* Queue.unbounded<string>();
   const calls: Array<ContextSummaryGenerationInput> = [];
   const warnings: Array<unknown> = [];
   const chunkLogs: Array<unknown> = [];
-  let dispatches = 0;
   const summarize =
     input.summarize ??
     ((request: ContextSummaryGenerationInput) =>
@@ -214,74 +244,91 @@ const harness = Effect.fn("harness")(function* (input: {
           real.deleteThread(thread).pipe(Effect.tap(() => Queue.offer(repositoryWrites, "delete"))),
       });
     }),
-  ).pipe(Layer.provide(ThreadContextSummaries.layer));
-  const filterRecords = (filter: ProjectionStore.ProjectionRecordFilter | undefined) => ({
-    ...fixture.data,
-    turnItems: fixture.data.turnItems.filter(
-      (item) => filter?.turnItemRunIds === undefined || filter.turnItemRunIds.includes(item.runId),
-    ),
-  });
-  const dependencies = Layer.mergeAll(
-    Layer.mock(Orchestrator.OrchestratorV2)({
-      streamDomainEvents: Stream.fromQueue(events),
-      dispatch: () =>
-        Effect.sync(() => {
-          dispatches++;
-          return { sequence: 1, storedEvents: [] };
-        }),
-    }),
-    Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getThread: () => Effect.sync(() => fixture.data.thread),
-      findThread: () => Effect.sync(() => fixture.data.thread),
-      getThreadRecords: (_threadId, _fields, filter) =>
-        Effect.sync(() => filterRecords(filter) as never),
-    }),
-    Layer.mock(ServerSettings.ServerSettingsService)({
-      getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS),
-    }),
-    Layer.mock(TextGeneration.TextGeneration)({
-      generateContextSummary: (request) =>
-        Effect.suspend(() => {
-          calls.push(request);
-          return summarize(request);
-        }),
-    }),
-    Logger.layer(
-      [
-        Logger.make((entry) => {
-          if (entry.logLevel === "Warn") warnings.push(entry.message);
-          if (
-            entry.logLevel === "Info" &&
-            Array.isArray(entry.message) &&
-            entry.message[0] === "rolling summary chunk"
-          )
-            chunkLogs.push(entry.message[1]);
-        }),
-      ],
+  );
+  const orchestration = yield* Layer.build(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "rolling-summary" },
+      ProviderAdapterRegistry.layerFromAdapters([]),
       {
-        mergeWithExisting: false,
+        runEffectWorker: false,
+        textGeneration: {
+          generateContextSummary: (request) =>
+            Effect.suspend(() => {
+              calls.push(request);
+              return summarize(request);
+            }),
+        },
       },
     ),
   );
+  const eventSink = Context.get(orchestration, EventSink.EventSinkV2);
   const context = yield* Layer.build(
     RollingSummaryService.layer.pipe(
-      Layer.provideMerge(repositoryLayer),
+      Layer.provideMerge(repositoryLayer.pipe(Layer.provide(ThreadContextSummaries.layer))),
       Layer.provideMerge(SqlitePersistence.layerMemory),
-      Layer.provideMerge(dependencies),
+      Layer.provide(
+        Layer.mergeAll(Layer.succeedContext(orchestration), ServerSettings.layerTest()),
+      ),
+      Layer.provideMerge(
+        Logger.layer(
+          [
+            Logger.make((entry) => {
+              if (entry.logLevel === "Warn") warnings.push(entry.message);
+              if (
+                entry.logLevel === "Info" &&
+                Array.isArray(entry.message) &&
+                entry.message[0] === "rolling summary chunk"
+              )
+                chunkLogs.push(entry.message[1]);
+            }),
+          ],
+          { mergeWithExisting: false },
+        ),
+      ),
     ),
   );
   const service = Context.get(context, RollingSummaryService.RollingSummaryService);
   const repository = Context.get(context, ThreadContextSummaries.ThreadContextSummaryRepository);
-  yield* service.start().pipe(Effect.provide(context));
+  const lastWrittenSequence = yield* Ref.make(0);
+  const generation = yield* Ref.make(0);
+  const write = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+    eventSink.write({ events }).pipe(
+      Effect.andThen(eventSink.latestSequence()),
+      Effect.flatMap((sequence) => Ref.set(lastWrittenSequence, sequence)),
+    );
+  yield* write(seedEvents(input.data, 0));
+  if (input.listensForEvents === true) {
+    yield* service.start().pipe(Effect.provide(context));
+    yield* Effect.yieldNow;
+  }
   return {
-    fixture,
     service,
     repository,
     calls,
     warnings,
     chunkLogs,
-    dispatches: () => dispatches,
-    send: (event: OrchestrationV2DomainEvent) => Queue.offer(events, event),
+    eventsAppendedBySummaries: Effect.map(
+      Effect.all([eventSink.latestSequence(), Ref.get(lastWrittenSequence)]),
+      ([latest, written]) => latest - written,
+    ),
+    replace: (data: Records) =>
+      Ref.updateAndGet(generation, (current) => current + 1).pipe(
+        Effect.flatMap((next) => write(seedEvents(data, next))),
+      ),
+    rollBack: (run: Records["runs"][number]) =>
+      Ref.updateAndGet(generation, (current) => current + 1).pipe(
+        Effect.flatMap((next) => write([runEvent(run, "run.updated", next)])),
+      ),
+    deleteThread: (thread: Records["thread"]) =>
+      write([
+        {
+          id: EventId.make("event-thread-deleted"),
+          type: "thread.deleted",
+          threadId: thread.id,
+          occurredAt: at,
+          payload: { ...thread, deletedAt: at },
+        } as OrchestrationV2DomainEvent,
+      ]),
     nextWrite: Queue.take(repositoryWrites),
     summarizeAll: service.compressSnapshot(threadId, { keepTailTokens: 0 }).pipe(
       Effect.provide(context),
@@ -332,10 +379,11 @@ const snapshotOrdinals = (snapshot: {
 }) => ({ summaryThrough: snapshot.summaryThrough, tail: snapshot.tail.map((run) => run.ordinal) });
 
 describe("RollingSummaryService", () => {
-  it.effect("summarizes long history chunk by chunk, each on the prior summary", () =>
+  it.live("summarizes long history chunk by chunk, each on the prior summary", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const test = yield* harness({ data: longHistory() });
+        const data = longHistory();
+        const test = yield* harness({ data, listensForEvents: true });
         expect(yield* test.summarizeAll).toBe(3);
 
         expect(yield* test.nextWrite).toBe("insert:2");
@@ -368,38 +416,33 @@ describe("RollingSummaryService", () => {
         const latest = Option.getOrThrow(yield* test.repository.latest(threadId));
         expect(latest).toMatchObject({ toRunOrdinal: 3, model: "claude-haiku-5-5" });
         expect(latest.summary.goal).toBe("through 3");
-        expect(test.dispatches()).toBe(0);
+        expect(yield* test.eventsAppendedBySummaries).toBe(0);
 
-        const rolledBack = { ...test.fixture.data.runs[2]!, status: "rolled_back" as const };
-        test.fixture.data = {
-          ...test.fixture.data,
-          runs: [...test.fixture.data.runs.slice(0, 2), rolledBack],
-        };
-        yield* test.send(runUpdated(rolledBack));
+        yield* test.rollBack({ ...data.runs[2]!, status: "rolled_back" });
         expect(yield* test.nextWrite).toBe("invalidate:3");
         expect(Option.getOrThrow(yield* test.repository.latest(threadId)).toRunOrdinal).toBe(2);
       }),
     ),
   );
 
-  it.effect("drops links that cover a run rolled back while no event arrived", () =>
+  it.live("drops links that cover a run rolled back while no event arrived", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const test = yield* harness({ data: longHistory() });
+        const data = longHistory();
+        const test = yield* harness({ data });
         expect(yield* test.summarizeAll).toBe(3);
         expect(yield* test.nextWrite).toBe("insert:2");
         expect(yield* test.nextWrite).toBe("insert:3");
 
-        yield* TestClock.adjust("1 minute");
-        const [first, second, third] = test.fixture.data.runs;
-        test.fixture.data = {
-          ...test.fixture.data,
+        const [first, second, third] = data.runs;
+        yield* test.replace({
+          ...data,
           runs: [
             first!,
             { ...second!, status: "rolled_back", completedAt: yield* DateTime.now },
             { ...third!, status: "rolled_back", completedAt: yield* DateTime.now },
           ],
-        };
+        });
         const summarizedThrough = yield* test.summarizeAll;
 
         expect(yield* test.nextWrite).toBe("invalidate:2");
@@ -411,7 +454,7 @@ describe("RollingSummaryService", () => {
     ),
   );
 
-  it.effect("leaves scheduled fresh-session runs out of the summary", () =>
+  it.live("leaves scheduled fresh-session runs out of the summary", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const base = records({ runChars: [100, 100, 100], usedTokens: 100_000 });
@@ -439,7 +482,7 @@ describe("RollingSummaryService", () => {
     ),
   );
 
-  it.effect.each([
+  it.live.each([
     { turns: 2, promptTokens: 100_000, perRequestTokens: 100_000, isOverBudget: true },
     { turns: 3, promptTokens: 180_000, perRequestTokens: 90_000, isOverBudget: false },
   ])(
@@ -474,7 +517,7 @@ describe("RollingSummaryService", () => {
       ),
   );
 
-  it.effect("persists nothing and never compacts when the summary call fails", () =>
+  it.live("persists nothing and never compacts when the summary call fails", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const failure = new TextGenerationError({
@@ -486,12 +529,12 @@ describe("RollingSummaryService", () => {
         expect(yield* Effect.flip(test.summarizeAll)).toBe(failure);
         expect(test.calls).toHaveLength(1);
         expect(Option.isNone(yield* test.repository.latest(threadId))).toBe(true);
-        expect(test.dispatches()).toBe(0);
+        expect(yield* test.eventsAppendedBySummaries).toBe(0);
       }),
     ),
   );
 
-  it.effect(
+  it.live(
     "compressSnapshot keeps a tail under keepTailTokens verbatim without a summary call",
     () =>
       Effect.scoped(
@@ -513,7 +556,7 @@ describe("RollingSummaryService", () => {
       ),
   );
 
-  it.effect("compressSnapshot summarizes a tail over keepTailTokens", () =>
+  it.live("compressSnapshot summarizes a tail over keepTailTokens", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const test = yield* harness({ data: longHistory() });
@@ -526,7 +569,7 @@ describe("RollingSummaryService", () => {
     ),
   );
 
-  it.effect("compressSnapshot twice covers every run before the second compress", () =>
+  it.live("compressSnapshot twice covers every run before the second compress", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const base = records({ runChars: [100, 100, 0, 100, 20_000, 0], usedTokens: 100_000 });
@@ -539,10 +582,12 @@ describe("RollingSummaryService", () => {
         const first = yield* test.service.compressSnapshot(threadId, { keepTailTokens: 8_000 });
         expect(snapshotOrdinals(first)).toEqual({ summaryThrough: null, tail: [1, 2] });
 
-        test.fixture.data = withFreshRuns(base, {
-          3: { kind: "compress" },
-          6: { kind: "compress", status: "preparing" },
-        });
+        yield* test.replace(
+          withFreshRuns(base, {
+            3: { kind: "compress" },
+            6: { kind: "compress", status: "preparing" },
+          }),
+        );
         const second = yield* test.service.compressSnapshot(threadId, { keepTailTokens: 8_000 });
 
         expect(test.calls).toHaveLength(1);
@@ -556,7 +601,7 @@ describe("RollingSummaryService", () => {
     ),
   );
 
-  it.effect("across a compress boundary the chain reuses its prior link; /clear resets it", () =>
+  it.live("across a compress boundary the chain reuses its prior link; /clear resets it", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const base = records({
@@ -566,35 +611,29 @@ describe("RollingSummaryService", () => {
         const test = yield* harness({ data: { ...base, runs: base.runs.slice(0, 3) } });
         expect(yield* test.summarizeAll).toBe(3);
 
-        test.fixture.data = withFreshRuns(
-          { ...base, runs: base.runs.slice(0, 5) },
-          { 4: { kind: "compress" } },
+        yield* test.replace(
+          withFreshRuns({ ...base, runs: base.runs.slice(0, 5) }, { 4: { kind: "compress" } }),
         );
         expect(yield* test.summarizeAll).toBe(5);
         expect(test.calls[2]).toMatchObject({ firstRunOrdinal: 5, lastRunOrdinal: 5 });
         expect(test.calls[2]!.priorSummary?.goal).toBe("through 3");
 
-        test.fixture.data = withFreshRuns(base, { 4: { kind: "compress" }, 6: { kind: "clear" } });
+        yield* test.replace(withFreshRuns(base, { 4: { kind: "compress" }, 6: { kind: "clear" } }));
         expect(yield* test.summarizeAll).toBe(7);
         expect(test.calls[3]).toMatchObject({ firstRunOrdinal: 6, priorSummary: null });
       }),
     ),
   );
 
-  it.effect("deletes a thread's summaries with the thread", () =>
+  it.live("deletes a thread's summaries with the thread", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const test = yield* harness({ data: longHistory() });
+        const data = longHistory();
+        const test = yield* harness({ data, listensForEvents: true });
         yield* test.summarizeAll;
         expect(Option.isSome(yield* test.repository.latest(threadId))).toBe(true);
 
-        yield* test.send({
-          id: EventId.make("event-thread-deleted"),
-          type: "thread.deleted",
-          threadId,
-          occurredAt: at,
-          payload: { ...test.fixture.data.thread, deletedAt: at },
-        } as OrchestrationV2DomainEvent);
+        yield* test.deleteThread(data.thread);
         while ((yield* test.nextWrite) !== "delete");
 
         expect(Option.isNone(yield* test.repository.latest(threadId))).toBe(true);

@@ -1,11 +1,13 @@
 import { synthesizeEnvironmentSpeech } from "@t3tools/client-runtime/voice-input";
 import type { EnvironmentId, SpeechReadAloudMode } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { m } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { readPreparedConnection } from "~/state/session";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+
+let m: MessageResolver = mSource;
 
 export type ReadAloudSnapshot = {
   readonly activeMessageId: string | null;
@@ -127,11 +129,13 @@ export function playReadyReadAloud() {
 }
 
 export function startReadAloud(input: {
+  readonly messages: MessageResolver;
   readonly messageId: string;
   readonly environmentId: EnvironmentId | null;
   readonly text: string;
   readonly mode: SpeechReadAloudMode;
 }) {
+  m = input.messages;
   cleanupResources();
   if (!input.environmentId) {
     toastManager.add({

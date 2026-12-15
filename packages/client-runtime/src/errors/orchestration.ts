@@ -2,12 +2,14 @@ import {
   OrchestrationDispatchCommandError,
   OrchestrationV2CompressThreadError,
   type OrchestrationV2CompressRefusal,
+  OrchestrationV2ThreadLaunchError,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
 const isCompressThreadError = Schema.is(OrchestrationV2CompressThreadError);
+const isOrchestrationV2ThreadLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
 
 export function wasBootstrapThreadDeleted(error: unknown): boolean {
   return (
@@ -40,7 +42,11 @@ const COMPRESS_REFUSAL_MESSAGES = {
 } satisfies Record<OrchestrationV2CompressRefusal, string>;
 
 /** The refusal in the active language, or null when the failure is not a refusal. */
-export function compressRefusalMessage(error: unknown, resolve: M = mFallback): string | null {
+export function compressRefusalMessage(error: unknown, resolve: M = mSource): string | null {
   const reason = compressRefusalReason(error);
   return reason === undefined ? null : resolve(COMPRESS_REFUSAL_MESSAGES[reason]);
+}
+
+export function wasLaunchThreadIdTaken(error: unknown): boolean {
+  return isOrchestrationV2ThreadLaunchError(error) && error.threadIdTaken === true;
 }
