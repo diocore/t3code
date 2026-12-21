@@ -2,6 +2,8 @@ import {
   OrchestrationDispatchCommandError,
   OrchestrationV2CompressThreadError,
   type OrchestrationV2CompressRefusal,
+  OrchestrationV2EditAssistantMessageError,
+  type OrchestrationV2EditAssistantMessageRefusal,
   OrchestrationV2ThreadLaunchError,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -9,6 +11,7 @@ import { mSource, msg, type M } from "gt-i18n";
 
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
 const isCompressThreadError = Schema.is(OrchestrationV2CompressThreadError);
+const isEditAssistantMessageError = Schema.is(OrchestrationV2EditAssistantMessageError);
 const isOrchestrationV2ThreadLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
 
 export function wasBootstrapThreadDeleted(error: unknown): boolean {
@@ -45,6 +48,27 @@ const COMPRESS_REFUSAL_MESSAGES = {
 export function compressRefusalMessage(error: unknown, resolve: M = mSource): string | null {
   const reason = compressRefusalReason(error);
   return reason === undefined ? null : resolve(COMPRESS_REFUSAL_MESSAGES[reason]);
+}
+
+const EDIT_ASSISTANT_MESSAGE_REFUSAL_MESSAGES = {
+  busy: msg("Wait for the current turn to finish before editing a reply."),
+  empty: msg("A reply cannot be edited to empty text."),
+  "not-editable": msg(
+    "Only the last reply of the latest turn can be edited. Rewind to edit an earlier one.",
+  ),
+  "provider-failed": msg(
+    "The agent's session could not be updated, so the reply was left unchanged. Check the server logs.",
+  ),
+} satisfies Record<OrchestrationV2EditAssistantMessageRefusal, string>;
+
+/** Why the server refused a reply edit, in the active language; null for any other failure. */
+export function editAssistantMessageRefusalMessage(
+  error: unknown,
+  resolve: M = mSource,
+): string | null {
+  return isEditAssistantMessageError(error) && error.reason !== undefined
+    ? resolve(EDIT_ASSISTANT_MESSAGE_REFUSAL_MESSAGES[error.reason])
+    : null;
 }
 
 export function wasLaunchThreadIdTaken(error: unknown): boolean {

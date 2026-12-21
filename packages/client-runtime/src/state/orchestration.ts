@@ -216,6 +216,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:undo-thread-compress",
       tag: ORCHESTRATION_V2_WS_METHODS.undoThreadCompress,
     }),
+    editAssistantMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:edit-assistant-message",
+      tag: ORCHESTRATION_V2_WS_METHODS.editAssistantMessage,
+    }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;
       readonly input: OrchestrationV2GetTurnItemInput;

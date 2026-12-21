@@ -261,6 +261,7 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { assistantMessageEditRefusal } from "./assistantMessageEdit.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -836,6 +837,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.compress.complete":
     case "thread.compress.fail":
     case "thread.compress.undo":
+    case "message.edit":
+    case "message.edit.apply":
       return command.threadId;
     case "delegated_task.request":
     case "delegated_task.remote.request":
@@ -15365,6 +15368,139 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const dispatchMessageEdit = Effect.fn("Orchestrator.dispatchMessageEdit")(function* (
+    command: Extract<
+      OrchestrationV2InternalCommand,
+      { readonly type: "message.edit" | "message.edit.apply" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    const { thread, runs, messages, providerThreads } = yield* loadProjectionForCommand(
+      command,
+      ["runs", "messages", "providerThreads"],
+      { messageIds: [command.messageId] },
+    );
+    if (thread.deletedAt !== null || thread.archivedAt !== null) {
+      return yield* refuse(`Thread ${command.threadId} is deleted or archived.`);
+    }
+    const message = messages.find((candidate) => candidate.id === command.messageId);
+    const { turnItems } =
+      message?.runId == null
+        ? { turnItems: [] }
+        : yield* loadProjectionForCommand(command, ["turnItems"], {
+            turnItemRunIds: [message.runId],
+            turnItemTypes: ["assistant_message"],
+          });
+    // The provider already holds an applied edit, so a turn queued since must not strand it.
+    const refusal =
+      command.type === "message.edit.apply"
+        ? message?.role === "assistant"
+          ? null
+          : "not-editable"
+        : assistantMessageEditRefusal({
+            runs,
+            runTurnItems: turnItems,
+            message,
+            text: command.text,
+          });
+    const run = runs.find((candidate) => candidate.id === message?.runId);
+    if (refusal !== null || message === undefined || run === undefined) {
+      return yield* refuse(`Reply ${command.messageId} cannot be edited (${refusal}).`);
+    }
+
+    if (command.type === "message.edit") {
+      const providerThread = providerThreads.find(
+        (candidate) =>
+          candidate.id === thread.activeProviderThreadId && candidate.id === run.providerThreadId,
+      );
+      const capabilities =
+        providerThread === undefined
+          ? undefined
+          : yield* providerAdapters.get(providerThread.providerInstanceId).pipe(
+              Effect.flatMap((adapter) => adapter.getCapabilities()),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestratorProviderAdapterError({
+                    commandId: command.commandId,
+                    providerInstanceId: providerThread.providerInstanceId,
+                    cause,
+                  }),
+              ),
+            );
+      if (providerThread !== undefined && capabilities?.threads.canEditAssistantMessage === true) {
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          {
+            id: `effect:${command.commandId}:provider-thread.assistant-message.edit:${providerThread.id}`,
+            commandId: command.commandId,
+            threadId: command.threadId,
+            request: {
+              type: "provider-thread.assistant-message.edit",
+              providerThreadId: providerThread.id,
+              messageId: message.id,
+              text: command.text,
+            },
+          } satisfies PendingOrchestrationEffectV2,
+        ]);
+        return;
+      }
+    }
+
+    const originalText = message.edit?.originalText ?? message.text;
+    const edit =
+      command.text === originalText
+        ? undefined
+        : {
+            originalText,
+            modelContext:
+              command.type === "message.edit.apply"
+                ? ("applied" as const)
+                : ("display_only" as const),
+          };
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    const envelope = {
+      threadId: command.threadId,
+      runId: run.id,
+      ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+    } as const;
+    // updatedAt stays put: clients read it as when the reply finished, for turn duration.
+    const { edit: _previousEdit, ...unedited } = message;
+    yield* emitEvent({
+      type: "message.updated",
+      ...envelope,
+      payload: {
+        ...unedited,
+        text: command.text,
+        ...(edit === undefined ? {} : { edit }),
+      },
+    });
+    const turnItem = turnItems.find(
+      (item) => item.type === "assistant_message" && item.messageId === message.id,
+    );
+    if (turnItem?.type === "assistant_message") {
+      const { edit: _previousItemEdit, textOmitted: _textOmitted, ...uneditedItem } = turnItem;
+      yield* emitEvent({
+        type: "turn-item.updated",
+        ...envelope,
+        payload: {
+          ...uneditedItem,
+          text: command.text,
+          ...(edit === undefined ? {} : { edit }),
+        },
+      });
+    }
+  });
+
   const endNativeSubagentTrees = Effect.fn("Orchestrator.endNativeSubagentTrees")(
     function* (input: {
       readonly command: Extract<
@@ -19097,6 +19233,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.compress.undo":
         yield* dispatchCompressUndo(command, events);
+        break;
+      case "message.edit":
+      case "message.edit.apply":
+        yield* dispatchMessageEdit(command, events, effects);
         break;
       case "runtime-request.respond":
         yield* dispatchRuntimeRequestRespond(command, events, effects);

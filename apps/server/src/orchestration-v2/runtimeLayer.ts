@@ -44,6 +44,7 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as RollingSummaryService from "./RollingSummaryService.ts";
 import * as ThreadCompactionService from "./ThreadCompactionService.ts";
+import * as AssistantMessageEditService from "./AssistantMessageEditService.ts";
 import * as ThreadContextSummaries from "../persistence/ThreadContextSummaries.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -359,6 +360,11 @@ const layerThreadCompactionProvided = ThreadCompactionService.layer.pipe(
   Layer.provide(layerOrchestratorProvided),
   Layer.provide(ProjectionStore.layer),
 );
+const layerAssistantMessageEditProvided = AssistantMessageEditService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerOrchestratorProvided, layerStores, layerProviderSessionManagerProvided),
+  ),
+);
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -370,6 +376,7 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerRuntimeRequestServiceProvided,
       layerThreadTitleRegenerationProvided,
       layerThreadCompactionProvided,
+      layerAssistantMessageEditProvided,
       layerThreadManagementProvided,
       layerProjectionMaintenanceProvided,
     ),
@@ -416,6 +423,7 @@ export const layerCore = Layer.mergeAll(
   layerOrchestratorProvided,
   layerRollingSummaryProvided,
   layerThreadCompactionProvided,
+  layerAssistantMessageEditProvided,
   layerMcpAppRequestsProvided,
   layerMcpSignInProvided,
   layerThreadManagementProvided,

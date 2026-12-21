@@ -102,6 +102,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Compress replaces the thread's provider session, as a message with /clear does.
   [ORCHESTRATION_V2_WS_METHODS.compressThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.undoThreadCompress]: AuthOrchestrationOperateScope,
+  // Editing a reply rewrites what the agent sees, as a rewind does.
+  [ORCHESTRATION_V2_WS_METHODS.editAssistantMessage]: AuthOrchestrationOperateScope,
   // A guest link hands thread access to someone outside, like a pairing link.
   [WS_METHODS.guestShareCreate]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksLink]: AuthAccessWriteScope,

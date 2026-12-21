@@ -40,6 +40,7 @@ import {
   detachClaudeCompactionTasks,
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
+import { editLastClaudeReply } from "./claudeTranscriptEdit.ts";
 
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -807,6 +808,7 @@ export const ClaudeProviderCapabilities = {
     canCreateEmptyThread: true,
     canReadThreadSnapshot: false,
     canRollbackThread: true,
+    canEditAssistantMessage: true,
     canForkThread: true,
     canForkFromTurn: true,
     canForkWhileSourceRunning: true,
@@ -18123,6 +18125,59 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     : new ProviderAdapter.ProviderAdapterRollbackThreadError({
                         driver: CLAUDE_PROVIDER,
                         providerThreadId: rollbackInput.providerThread.id,
+                        cause,
+                      }),
+                ),
+              ),
+          ),
+          editLastAssistantMessage: Effect.fn("ClaudeAdapter.editLastAssistantMessage")(
+            function* (editInput) {
+              const currentTurn = yield* Ref.get(activeTurn);
+              if (currentTurn !== null) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: `Cannot edit a reply on Claude provider thread ${editInput.providerThread.id} while provider turn ${currentTurn.providerTurnId} is active.`,
+                });
+              }
+              const nativeThreadId = yield* getNativeThreadId(editInput.providerThread);
+              // The next turn must resume from the rewritten transcript, not a live process.
+              yield* closeLiveQueryForNativeThread(nativeThreadId);
+              const transcript = yield* readTranscript(
+                resolveAdoptedNativeThreadId(nativeThreadId),
+              );
+              const recordedHead =
+                editInput.providerThread.nativeConversationHeadRef?.nativeId ?? null;
+              const head =
+                recordedHead === null
+                  ? undefined
+                  : ((yield* resolveCopiedCursor(nativeThreadId, recordedHead)) ?? recordedHead);
+              const edited =
+                transcript === undefined
+                  ? undefined
+                  : editLastClaudeReply({
+                      transcript: transcript.text,
+                      text: editInput.text,
+                      head,
+                    });
+              if (transcript === undefined || edited === undefined) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: `Could not find the last reply in the Claude transcript of ${nativeThreadId}.`,
+                });
+              }
+              if (edited === transcript.text) return;
+              const staging = `${transcript.path}.t3-edit`;
+              yield* fileSystem.writeFileString(staging, edited);
+              yield* fileSystem.rename(staging, transcript.path);
+            },
+            (effect, editInput) =>
+              effect.pipe(
+                Effect.mapError((cause) =>
+                  isProviderAdapterProtocolError(cause)
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: CLAUDE_PROVIDER,
+                        detail: `Failed to edit a reply on Claude provider thread ${editInput.providerThread.id}.`,
                         cause,
                       }),
                 ),

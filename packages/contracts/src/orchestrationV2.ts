@@ -375,6 +375,8 @@ export const OrchestrationV2ThreadCapabilities = Schema.Struct({
   canForkWhileSourceRunning: Schema.optional(Schema.Boolean),
   canForkFromSubagentThread: Schema.Boolean,
   exposesNativeThreadId: Schema.Boolean,
+  /** The model sees an edited assistant reply on the next turn; otherwise edits are display-only. */
+  canEditAssistantMessage: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2ThreadCapabilities = typeof OrchestrationV2ThreadCapabilities.Type;
 
@@ -1703,6 +1705,13 @@ export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction
 export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, AssetImageDimensions);
 export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
 
+/** An assistant reply the user rewrote. `display_only` means the model still sees the original. */
+export const OrchestrationV2AssistantMessageEdit = Schema.Struct({
+  originalText: Schema.String,
+  modelContext: Schema.Literals(["applied", "display_only"]),
+});
+export type OrchestrationV2AssistantMessageEdit = typeof OrchestrationV2AssistantMessageEdit.Type;
+
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
@@ -1727,6 +1736,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   attachments: Schema.Array(ChatAttachment),
   mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
   streaming: Schema.Boolean,
+  edit: Schema.optional(OrchestrationV2AssistantMessageEdit),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   delegatedCompletion: Schema.optional(
@@ -2215,6 +2225,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       attachments: Schema.optional(Schema.Array(ChatAttachment)),
       mediaSizes: OrchestrationV2ConversationMessage.fields.mediaSizes,
       streaming: Schema.Boolean,
+      edit: OrchestrationV2ConversationMessage.fields.edit,
     }),
     Schema.Struct({
       ...base,
@@ -4115,6 +4126,21 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
   }),
+  // `message.edit` validates and asks the provider; `.apply` records an edit the provider took.
+  Schema.Struct({
+    type: Schema.Literal("message.edit"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("message.edit.apply"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    text: Schema.String,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),
@@ -4448,6 +4474,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   forceStopThread: "orchestration.forceStopThread",
   compressThread: "orchestration.compressThread",
   undoThreadCompress: "orchestration.undoThreadCompress",
+  editAssistantMessage: "orchestration.editAssistantMessage",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -5108,6 +5135,57 @@ export class OrchestrationV2CompressThreadError extends Schema.TaggedError<Orche
   }
 }
 
+export const OrchestrationV2EditAssistantMessageInput = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+  text: Schema.String.check(Schema.isMaxLength(200_000)),
+});
+export type OrchestrationV2EditAssistantMessageInput =
+  typeof OrchestrationV2EditAssistantMessageInput.Type;
+
+export const OrchestrationV2EditAssistantMessageResult = Schema.Struct({
+  modelContext: OrchestrationV2AssistantMessageEdit.fields.modelContext,
+});
+export type OrchestrationV2EditAssistantMessageResult =
+  typeof OrchestrationV2EditAssistantMessageResult.Type;
+
+export const OrchestrationV2EditAssistantMessageRefusal = Schema.Literals([
+  "busy",
+  "empty",
+  "not-editable",
+  "provider-failed",
+]);
+export type OrchestrationV2EditAssistantMessageRefusal =
+  typeof OrchestrationV2EditAssistantMessageRefusal.Type;
+
+const EDIT_ASSISTANT_MESSAGE_REFUSAL_MESSAGES: Record<
+  OrchestrationV2EditAssistantMessageRefusal,
+  string
+> = {
+  busy: "Wait for the current turn to finish before editing a reply.",
+  empty: "A reply cannot be edited to empty text.",
+  "not-editable":
+    "Only the last reply of the latest turn can be edited. Rewind to edit an earlier one.",
+  "provider-failed":
+    "The agent's session could not be updated, so the reply was left unchanged. Check the server logs.",
+};
+
+export class OrchestrationV2EditAssistantMessageError extends Schema.TaggedError<OrchestrationV2EditAssistantMessageError>()(
+  "OrchestrationV2EditAssistantMessageError",
+  {
+    threadId: ThreadId,
+    /** Absent when the edit failed for another reason; `cause` carries it. */
+    reason: Schema.optional(OrchestrationV2EditAssistantMessageRefusal),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason === undefined
+      ? "Failed to edit the reply."
+      : EDIT_ASSISTANT_MESSAGE_REFUSAL_MESSAGES[this.reason];
+  }
+}
+
 export const OrchestrationV2GetWorkflowScriptInput = Schema.Struct({
   threadId: ThreadId,
   scriptPath: TrimmedNonEmptyString,
@@ -5377,6 +5455,10 @@ export const OrchestrationV2RpcSchemas = {
   undoThreadCompress: {
     input: OrchestrationV2UndoThreadCompressInput,
     output: OrchestrationV2UndoThreadCompressResult,
+  },
+  editAssistantMessage: {
+    input: OrchestrationV2EditAssistantMessageInput,
+    output: OrchestrationV2EditAssistantMessageResult,
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,

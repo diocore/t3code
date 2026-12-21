@@ -36,6 +36,7 @@ import {
   reconcileOptimisticUserMessages,
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
+import { useAssistantMessageEdit } from "./chat/useAssistantMessageEdit";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
@@ -3523,6 +3524,14 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
+  const editAssistantMessageStable = useAssistantMessageEdit({
+    environmentId,
+    threadRef: routeThreadRef,
+    serverProjection,
+    availableRevertTurnCounts,
+    supportsConversationRollback,
+    isBusy: isSendBusy || phase === "connecting" || phase === "running",
+  });
 
   const {
     getModelDisabledReason,
@@ -4310,6 +4319,9 @@ export default function ChatView(props: ChatViewProps) {
                   onOpenThread={onOpenRelatedThreadStable}
                   compressUndoRunId={compressUndoRunId}
                   onUndoCompress={undoCompressStable}
+                  {...(embedded || editAssistantMessageStable === undefined
+                    ? {}
+                    : { onEditAssistantMessage: editAssistantMessageStable })}
                   subagentRequests={subagentRequests}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}

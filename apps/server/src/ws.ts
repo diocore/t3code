@@ -158,6 +158,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadCompactionService from "./orchestration-v2/ThreadCompactionService.ts";
+import * as AssistantMessageEditService from "./orchestration-v2/AssistantMessageEditService.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -3334,6 +3335,8 @@ const layerWsRpc = (
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const threadCompaction = yield* ThreadCompactionService.ThreadCompactionService;
+        const assistantMessageEdits =
+          yield* AssistantMessageEditService.AssistantMessageEditService;
         const intakeContext = yield* Effect.context<
           | ThreadManagementService.ThreadManagementService
           | ThreadLaunchService.ThreadLaunchService
@@ -3625,6 +3628,8 @@ const layerWsRpc = (
             threadCompaction.compress(threadId, options),
           [ORCHESTRATION_V2_WS_METHODS.undoThreadCompress]: ({ threadId }) =>
             threadCompaction.undoCompress(threadId),
+          [ORCHESTRATION_V2_WS_METHODS.editAssistantMessage]: (input) =>
+            assistantMessageEdits.edit(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
             readWorkflowScript({ scriptPath: input.scriptPath }),
           [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>

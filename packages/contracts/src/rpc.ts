@@ -310,6 +310,7 @@ import {
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2CompressThreadError,
+  OrchestrationV2EditAssistantMessageError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2CommandOutputError,
@@ -2452,6 +2453,15 @@ const WsOrchestrationV2UndoThreadCompressRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2EditAssistantMessageRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.editAssistantMessage,
+  {
+    payload: OrchestrationV2RpcSchemas.editAssistantMessage.input,
+    success: OrchestrationV2RpcSchemas.editAssistantMessage.output,
+    error: Schema.Union([OrchestrationV2EditAssistantMessageError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetWorkflowScriptRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
   {
@@ -2990,6 +3000,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2CompressThreadRpc,
   WsOrchestrationV2UndoThreadCompressRpc,
+  WsOrchestrationV2EditAssistantMessageRpc,
   WsOrchestrationV2GetTurnItemRpc,
   WsOrchestrationV2GetTurnDiffRpc,
   WsOrchestrationV2GetFullThreadDiffRpc,

@@ -81,6 +81,7 @@ export interface ChatMessage {
   readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
+  readonly edit?: import("@t3tools/contracts").OrchestrationV2AssistantMessageEdit | undefined;
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;

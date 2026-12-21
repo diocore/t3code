@@ -31,6 +31,7 @@ import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadCompactionService from "./ThreadCompactionService.ts";
+import * as AssistantMessageEditService from "./AssistantMessageEditService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -105,6 +106,7 @@ export const layerExecutor: Layer.Layer<
   | RuntimeRequestService.RuntimeRequestServiceV2
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
   | ThreadCompactionService.ThreadCompactionService
+  | AssistantMessageEditService.AssistantMessageEditService
   | ThreadManagementService.ThreadManagementService
   | ProjectionStore.ProjectionStoreV2
   | ProjectionMaintenance.ProjectionMaintenanceV2
@@ -122,6 +124,7 @@ export const layerExecutor: Layer.Layer<
     const threadTitleRegeneration =
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
     const threadCompaction = yield* ThreadCompactionService.ThreadCompactionService;
+    const assistantMessageEdits = yield* AssistantMessageEditService.AssistantMessageEditService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
@@ -732,6 +735,25 @@ export const layerExecutor: Layer.Layer<
                 threadId: effect.threadId,
                 requestId: effect.commandId,
                 kind: effect.request.kind,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
+          case "provider-thread.assistant-message.edit":
+            return assistantMessageEdits
+              .applyToProvider({
+                commandId: effect.commandId,
+                threadId: effect.threadId,
+                providerThreadId: effect.request.providerThreadId,
+                messageId: effect.request.messageId,
+                text: effect.request.text,
               })
               .pipe(
                 Effect.mapError(

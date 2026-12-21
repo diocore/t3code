@@ -22,6 +22,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
+import type { AssistantMessageEditRequest } from "./useAssistantMessageEdit";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
@@ -346,6 +347,7 @@ interface MessagesTimelineProps {
   }) => Promise<void>;
   compressUndoRunId?: RunId | null;
   onUndoCompress?: () => void;
+  onEditAssistantMessage?: (request: AssistantMessageEditRequest) => Promise<boolean>;
   supportsConversationRollback: boolean;
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
@@ -464,6 +466,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onForkFromRun,
   compressUndoRunId = null,
   onUndoCompress,
+  onEditAssistantMessage,
   supportsConversationRollback,
   threadStartCheckpointAvailable = false,
   availableRevertTurnCounts,
@@ -1529,6 +1532,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onForkFromRun,
     compressUndoRunId,
     onUndoCompress,
+    onEditAssistantMessage,
     onToggleTurnFold,
     onToggleAttemptFold,
     onToggleWorkGroup,

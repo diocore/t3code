@@ -1006,6 +1006,14 @@ export interface ProviderAdapterSessionRuntime {
   readonly forkThread: (
     input: ProviderAdapterForkThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
+  /**
+   * Replaces the text of the last assistant reply in the native conversation, so the next turn
+   * sees it. Present only when capabilities set `thread.canEditAssistantMessage`.
+   */
+  readonly editLastAssistantMessage?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly text: string;
+  }) => Effect.Effect<void, ProviderAdapterError>;
 }
 
 export interface ViewedIdlePolicy {

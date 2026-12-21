@@ -28,6 +28,7 @@ import type { PendingApproval } from "../../session-logic";
 import { type ChatFileAttachment } from "../../types";
 import { type ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { type AssistantCitationTarget } from "./AssistantCitationSource";
+import type { AssistantMessageEditRequest } from "./useAssistantMessageEdit";
 import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
@@ -96,6 +97,8 @@ export interface TimelineRowSharedState {
   onForkFromRun:
     | ((input: { readonly sourceThreadId: ThreadId; readonly runId: RunId }) => Promise<void>)
     | undefined;
+  /** Absent hides "Edit reply", as in read-only views and without operate permission. */
+  onEditAssistantMessage: ((request: AssistantMessageEditRequest) => Promise<boolean>) | undefined;
   /** The /compress run Undo reverts; null hides Undo, as in read-only views. */
   compressUndoRunId: RunId | null;
   onUndoCompress: (() => void) | undefined;
