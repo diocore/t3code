@@ -1543,6 +1543,148 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerTest), NodeServices.layer))),
   );
 
+  it.effect("applies a reply edit through the provider before projecting it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-reply-edit-" });
+      const threadId = ThreadId.make("runtime-reply-edit");
+      const editLastAssistantMessage = vi.fn(() => Effect.void);
+      const capabilitiesSpy = vi.spyOn(orchestrationAdapter, "getCapabilities").mockReturnValue(
+        Effect.succeed({
+          ...CodexProviderCapabilities,
+          threads: { ...CodexProviderCapabilities.threads, canEditAssistantMessage: true },
+        }),
+      );
+      const sessionSpy = vi.spyOn(sessions, "open").mockReturnValue(
+        Effect.succeed({
+          editLastAssistantMessage,
+        } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          sessionSpy.mockRestore();
+          capabilitiesSpy.mockRestore();
+        }),
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("reply-edit-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("reply-edit-project"),
+        title: "Reply edit",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("reply-edit-prompt"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        messageId: MessageId.make("reply-edit-prompt"),
+        text: "Say APPLE.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider completion supplied by fixture",
+      });
+      const started = yield* orchestrator.getThreadProjection(threadId);
+      const run = started.runs.find(
+        (candidate) => candidate.userMessageId === "reply-edit-prompt",
+      )!;
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make("reply-edit-reply");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("reply-edit-run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make("reply-edit-message"),
+            type: "message.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: messageId,
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              role: "assistant",
+              text: "APPLE",
+              attachments: [],
+              streaming: false,
+              createdBy: "agent",
+              creationSource: "provider",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("reply-edit-item"),
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("reply-edit-item"),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: run.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 200,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "assistant_message",
+              messageId,
+              text: "APPLE",
+              streaming: false,
+            },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.edit",
+        commandId: CommandId.make("reply-edit-edit"),
+        threadId,
+        messageId,
+        text: "BANANA",
+      });
+      yield* worker.drain();
+
+      assert.equal(editLastAssistantMessage.mock.calls.length, 1);
+      const edited = yield* orchestrator.getThreadProjection(threadId);
+      const reply = edited.messages.find((candidate) => candidate.id === messageId);
+      assert.equal(reply?.text, "BANANA");
+      assert.deepEqual(reply?.edit, { originalText: "APPLE", modelContext: "applied" });
+    }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerTest), NodeServices.layer))),
+  );
+
   it.effect("rejects non-ready rollback targets before persisting events or effects", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
