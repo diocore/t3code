@@ -19659,6 +19659,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
           command.type === "queued-run.reorder" ||
+          // A provider-applied edit records its events only once the provider has rewritten history.
+          (command.type === "message.edit" && planned.effects.length > 0) ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
